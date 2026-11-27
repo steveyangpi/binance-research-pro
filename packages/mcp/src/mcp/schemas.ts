@@ -4,7 +4,19 @@ export const symbolSchema = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z0-9]{5,30}$/, 'Use a Binance symbol such as BTCUSDT.');
+  .regex(/^[A-Z0-9][A-Z0-9_]{1,29}$/, 'Use a Binance symbol such as BTCUSDT.');
+
+export const futuresOrderBookLimitSchema = z
+  .union([
+    z.literal(5),
+    z.literal(10),
+    z.literal(20),
+    z.literal(50),
+    z.literal(100),
+    z.literal(500),
+    z.literal(1000),
+  ])
+  .default(100);
 
 export const intervalSchema = z.enum([
   '1m',

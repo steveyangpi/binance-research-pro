@@ -41,6 +41,8 @@ A Binance Spot and USD-M Futures research MCP server. Public analysis requires n
 | `warehouse_list_datasets` | List datasets, symbols, intervals, and time ranges                       |
 | `warehouse_list_files`    | List managed Parquet files and import metadata                           |
 | `warehouse_query_candles` | Query deduplicated historical Klines                                     |
+| `warehouse_query_trades`  | Query historical trades or aggregate trades (rows, buckets, footprint)   |
+| `warehouse_query_series`  | Query USD-M snapshot series (`metrics` and `bookdepth`)                  |
 | `warehouse_data_range`    | Get row count and earliest/latest time for Klines, tape, or USD-M series |
 | `warehouse_coverage`      | List imported and missing UTC days for a dataset                         |
 
@@ -96,9 +98,11 @@ Configure the database and TTL values with the `BINANCE_CACHE_*` environment var
 
 ## DuckDB/Parquet history warehouse
 
-The warehouse serves a different purpose than the short-lived API cache. SQLite avoids repeated network calls; Parquet stores multi-symbol, multi-year data and DuckDB queries it in place. V1 has three profiles:
+The warehouse serves a different purpose than the short-lived API cache. SQLite avoids repeated network calls; Parquet stores multi-symbol, multi-year data and DuckDB queries it in place. Seven import profiles are supported:
 
 - `binance-kline`: official headerless 12-column Binance Kline CSV/ZIP, automatic ms/us timestamp handling, and year/month partitioning.
+- `binance-trades` and `binance-agg-trades`: Binance batch `trades` and `aggtrades` CSV/ZIP archives (`spot` or `um`), normalized with `(market, trade_id)` / `(market, agg_trade_id)` deduplication.
+- `binance-metrics` and `binance-book-depth`: USD-M 5-minute `metrics` and 30-second `bookdepth` snapshot series.
 - `generic-csv`: regular CSV (header by default); preserves DuckDB-inferred source columns and adds audit columns.
 - `parquet`: copies existing Parquet into the managed warehouse and records its metadata.
 
@@ -108,12 +112,12 @@ The server transports MCP messages over stdin/stdout, so application logs must n
 
 ## Example prompts
 
-The repository plugin adapters launch this server through `.mcp.json` for Codex and `claude.mcp.json` for Claude Code, and provide shared Spot, derivatives, history, account-research, and risk-review Skills. Account research requires an explicitly configured read-only Profile; trading remains unavailable.
+The repository plugin adapters launch this server through `.mcp.json` for Codex and `claude.mcp.json` for Claude Code, and provide shared Spot, derivatives, history, order-flow, account-research, and risk-review Skills. Account research requires an explicitly configured read-only Profile; trading remains unavailable.
 
 - Analyze the trend, RSI, and MACD of the latest 200 one-hour BTCUSDT candles.
 - Compare BTCUSDT, ETHUSDT, and SOLUSDT by 24-hour quote volume and price change.
 - Inspect the first 100 ETHUSDT order-book levels and explain the spread and imbalance.
-- Analyze the KORUUSDT perpetual contract using mark price, funding, open interest, and one-hour indicators.
+- Analyze the BTCUSDT perpetual contract using mark price, funding, open interest, and one-hour indicators.
 - Review configured USD-M positions against current mark prices, funding, leverage, and liquidation distance.
 - Import `BTCUSDT-1h-2025-01.zip` from the configured import directory as Binance Klines and inspect its data range.
 

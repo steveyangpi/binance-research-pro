@@ -2,7 +2,12 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { FuturesAnalysisService } from '../services/futures-analysis-service.js';
 import { jsonOutputSchema, jsonResult, toolError } from './formatters.js';
-import { candleLimitSchema, intervalSchema, symbolSchema } from './schemas.js';
+import {
+  candleLimitSchema,
+  futuresOrderBookLimitSchema,
+  intervalSchema,
+  symbolSchema,
+} from './schemas.js';
 
 const publicReadAnnotations = {
   readOnlyHint: true,
@@ -30,7 +35,7 @@ export function registerFuturesTools(server: McpServer, service: FuturesAnalysis
             ? tickers.filter((ticker) => ticker.symbol.endsWith('USDT'))
             : tickers;
         return jsonResult(
-          filtered.sort((left, right) => right.quoteVolume - left.quoteVolume).slice(0, 30),
+          [...filtered].sort((left, right) => right.quoteVolume - left.quoteVolume).slice(0, 30),
         );
       } catch (error) {
         return toolError(error);
@@ -81,7 +86,7 @@ export function registerFuturesTools(server: McpServer, service: FuturesAnalysis
       title: 'Get Futures order book',
       description:
         'Get a USD-M Futures order-book snapshot and calculate spread and notional imbalance.',
-      inputSchema: { symbol: symbolSchema, limit: z.number().int().min(5).max(1000).default(100) },
+      inputSchema: { symbol: symbolSchema, limit: futuresOrderBookLimitSchema },
       outputSchema: jsonOutputSchema,
       annotations: publicReadAnnotations,
     },

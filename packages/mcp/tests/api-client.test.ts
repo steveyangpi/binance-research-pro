@@ -30,4 +30,52 @@ describe('BinanceApiClient', () => {
       `Binance returned HTTP 502: ${'x'.repeat(200)}`,
     );
   });
+
+  it('requests multiple Spot 24h tickers in one batch call and surfaces Retry-After on 429', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          {
+            symbol: 'BTCUSDT',
+            lastPrice: '90000',
+            priceChangePercent: '1.5',
+            quoteVolume: '1000000',
+            highPrice: '91000',
+            lowPrice: '89000',
+          },
+          {
+            symbol: 'ETHUSDT',
+            lastPrice: '3000',
+            priceChangePercent: '2.0',
+            quoteVolume: '500000',
+            highPrice: '3100',
+            lowPrice: '2900',
+          },
+        ]),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const tickers = await new BinanceApiClient(loadConfig({})).get24hTickers([
+      'BTCUSDT',
+      'ETHUSDT',
+    ]);
+    expect(tickers.map((ticker) => ticker.symbol)).toEqual(['BTCUSDT', 'ETHUSDT']);
+    const [calledUrl] = fetchMock.mock.calls[0] as [URL];
+    expect(calledUrl.searchParams.get('symbols')).toBe('["BTCUSDT","ETHUSDT"]');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: -1003, msg: 'Too many requests.' }), {
+          status: 429,
+          headers: { 'Retry-After': '30' },
+        }),
+      ),
+    );
+    await expect(new BinanceApiClient(loadConfig({})).get24hTicker('BTCUSDT')).rejects.toThrow(
+      'Binance returned HTTP 429: Too many requests. (retry after 30s)',
+    );
+  });
 });

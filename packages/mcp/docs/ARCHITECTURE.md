@@ -7,7 +7,8 @@
 ```text
 src/index.ts                Composition root: creates the server and transport
 src/mcp/                    MCP tools, input schemas, and protocol results
-src/services/               Market analysis and indicator calculations
+src/services/               Market analysis, account reads, and indicator calculations
+src/account/                Ed25519 profile store, signer, and isolated signed HTTP client
 src/binance/                Separate Spot/Futures HTTP clients and response normalization
 src/cache/                  Persistent SQLite and fallback in-memory caches
 src/warehouse/              Parquet imports, DuckDB queries, SQLite metadata, path safety
@@ -56,6 +57,6 @@ Writes are serialized inside one MCP process. A deployment should still have onl
 - The MCP, HTTP, analysis, and cache responsibilities are cleanly separated; input schemas and Binance response normalization are placed appropriately.
 - Trend labels currently use one timeframe and are not trading signals.
 - Persistent cache capacity and TTL values are configurable; different request shapes remain separate cache keys.
-- RSI currently returns 100 for a completely flat series; 50 is a more common convention, so this needs an edge-case fix and test.
+- RSI returns neutral `50` on a completely flat series, and `ema20` reports `degraded` in `indicatorStatus` when only the 20-candle SMA seed is available.
 - Calling `market_overview` without a symbol fetches the complete 24-hour ticker list; clients should avoid high-frequency calls.
 - A future WebSocket depth implementation must validate snapshot/event ordering and handle connection rotation and reconnection.

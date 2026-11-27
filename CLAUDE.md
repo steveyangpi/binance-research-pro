@@ -2,7 +2,7 @@
 
 ## Project
 
-Binance Research Pro is a private monorepo. The repository root is a Codex plugin; `packages/mcp` is the TypeScript MCP server published to GitHub Packages as `@steveyangpi/binance-research-pro-mcp`.
+Binance Research Pro is a private monorepo. The repository root hosts the Codex and Claude Code plugin adapters; `packages/mcp` is the TypeScript MCP server published to GitHub Packages as `@steveyangpi/binance-research-pro-mcp`.
 
 ## Safety boundary
 
@@ -35,8 +35,10 @@ Before publishing the MCP package, run `npm run release:check`. Before shipping 
 
 ## Important paths
 
-- `.codex-plugin/plugin.json`: plugin manifest and cachebuster version
-- `.mcp.json`: portable runtime command and environment-variable allowlist
+- `.codex-plugin/plugin.json`: Codex plugin manifest and cachebuster version
+- `.claude-plugin/plugin.json`: Claude Code plugin manifest
+- `.mcp.json`: Codex portable runtime command and environment-variable allowlist
+- `claude.mcp.json`: Claude Code portable runtime command
 - `skills/`: research workflows
 - `packages/mcp/src/`: MCP implementation
 - `packages/mcp/tests/`: unit and integration tests

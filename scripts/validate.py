@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CODEX_MANIFEST = ROOT / ".codex-plugin" / "plugin.json"
 CLAUDE_MANIFEST = ROOT / ".claude-plugin" / "plugin.json"
+CLAUDE_MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 CODEX_MCP_CONFIG = ROOT / ".mcp.json"
 CLAUDE_MCP_CONFIG = ROOT / "claude.mcp.json"
 EXPECTED_SKILLS = {
@@ -57,6 +58,8 @@ REQUIRED_FILES = {
     ROOT / "docs" / "ACCOUNT-ACCESS.zh-CN.md",
     ROOT / "docs" / "DEVELOPMENT.md",
     ROOT / "docs" / "DEVELOPMENT.zh-CN.md",
+    ROOT / "docs" / "PORTABLE-MCP.md",
+    ROOT / "docs" / "PORTABLE-MCP.zh-CN.md",
     ROOT / "docs" / "SECURITY.md",
     ROOT / "docs" / "SECURITY.zh-CN.md",
     ROOT / "docs" / "INSTALLATION.md",
@@ -67,6 +70,16 @@ REQUIRED_FILES = {
     ROOT / "docs" / "TESTING.zh-CN.md",
     ROOT / "docs" / "ROADMAP.md",
     ROOT / "docs" / "ROADMAP.zh-CN.md",
+    ROOT / "packages" / "mcp" / "README.md",
+    ROOT / "packages" / "mcp" / "README.zh-CN.md",
+    ROOT / "packages" / "mcp" / "docs" / "ARCHITECTURE.md",
+    ROOT / "packages" / "mcp" / "docs" / "ARCHITECTURE.zh-CN.md",
+    ROOT / "packages" / "mcp" / "docs" / "CONNECTING.md",
+    ROOT / "packages" / "mcp" / "docs" / "CONNECTING.zh-CN.md",
+    ROOT / "packages" / "mcp" / "docs" / "ENVIRONMENT.md",
+    ROOT / "packages" / "mcp" / "docs" / "ENVIRONMENT.zh-CN.md",
+    ROOT / "packages" / "mcp" / "docs" / "WAREHOUSE.md",
+    ROOT / "packages" / "mcp" / "docs" / "WAREHOUSE.zh-CN.md",
 }
 
 
@@ -125,6 +138,7 @@ def main() -> None:
     for path in {
         CODEX_MANIFEST,
         CLAUDE_MANIFEST,
+        CLAUDE_MARKETPLACE,
         CODEX_MCP_CONFIG,
         CLAUDE_MCP_CONFIG,
         MCP_PACKAGE,
@@ -135,6 +149,7 @@ def main() -> None:
 
     codex_manifest = load_json(CODEX_MANIFEST)
     claude_manifest = load_json(CLAUDE_MANIFEST)
+    claude_marketplace = load_json(CLAUDE_MARKETPLACE)
     codex_config = load_json(CODEX_MCP_CONFIG)
     claude_config = load_json(CLAUDE_MCP_CONFIG)
     mcp_package = load_json(MCP_PACKAGE)
@@ -170,6 +185,17 @@ def main() -> None:
         fail("Claude manifest must reference ./skills/")
     if claude_manifest.get("mcpServers") != "./claude.mcp.json":
         fail("Claude manifest must reference ./claude.mcp.json")
+
+    if claude_marketplace.get("name") != "binance-research-pro-marketplace":
+        fail("Claude marketplace name must be binance-research-pro-marketplace")
+    marketplace_plugins = claude_marketplace.get("plugins")
+    if not isinstance(marketplace_plugins, list) or not any(
+        isinstance(entry, dict)
+        and entry.get("name") == "binance-research-pro"
+        and entry.get("source") == "./"
+        for entry in marketplace_plugins
+    ):
+        fail("Claude marketplace must register binance-research-pro with source ./")
 
     codex_pin = validate_mcp_config(codex_config, package_name, codex=True)
     claude_pin = validate_mcp_config(claude_config, package_name, codex=False)

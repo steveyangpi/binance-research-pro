@@ -7,7 +7,8 @@
 ```text
 src/index.ts                组合根：创建 Server 与 transport
 src/mcp/                    MCP 工具定义、输入 Schema、协议输出
-src/services/               市场分析与指标计算
+src/services/               市场分析、账户读取与指标计算
+src/account/                Ed25519 Profile 存储、签名器与隔离的签名 HTTP 客户端
 src/binance/                独立 Spot/Futures HTTP 客户端与响应转换
 src/cache/                  SQLite 持久化缓存与内存回退缓存
 src/warehouse/              Parquet 导入、DuckDB 查询、SQLite 元数据与路径安全
@@ -56,6 +57,6 @@ MCP Client -> 仓库工具 -> 串行导入队列 -> CSV/ZIP/Parquet
 - MCP、HTTP、分析和缓存职责分离清晰；输入 Schema 与 Binance 响应归一化位置合理。
 - 当前趋势结论仅使用一个时间周期，不等同于交易信号。
 - 持久化缓存的容量与 TTL 均可配置；不同请求参数仍使用独立缓存键。
-- RSI 在完全无涨跌的序列上当前返回 100；更常见的约定是 50，应修正并增加边界测试。
+- RSI 在完全无涨跌的序列上返回中性值 `50`；当仅有 20 根 K 线 SMA 种子时，`indicatorStatus.ema20` 会标记为 `degraded`。
 - `market_overview` 在未指定交易对时会请求完整 24 小时 ticker 列表，调用方应避免高频执行。
 - 后续 WebSocket 深度实现必须校验快照和增量事件的顺序，并处理连接轮换和重连。

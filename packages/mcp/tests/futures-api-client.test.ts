@@ -1,18 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BinanceFuturesApiClient } from '../src/binance/futures-api-client.js';
-import type { AppConfig } from '../src/config.js';
+import { loadConfig } from '../src/config.js';
 
-const config: AppConfig = {
-  BINANCE_REST_BASE_URL: 'https://api.binance.com',
-  BINANCE_FUTURES_REST_BASE_URL: 'https://fapi.binance.com',
-  BINANCE_REQUEST_TIMEOUT_MS: 10_000,
-  BINANCE_CACHE_TTL_MS: 15_000,
-  BINANCE_CANDLE_CACHE_TTL_MS: 60_000,
-  BINANCE_FUNDING_CACHE_TTL_MS: 600_000,
-  BINANCE_PERSISTENT_CACHE_ENABLED: true,
-  BINANCE_CACHE_DB_PATH: './data/test.sqlite',
-  BINANCE_CACHE_MAX_ENTRIES: 10_000,
-};
+const config = loadConfig({ BINANCE_PERSISTENT_CACHE_ENABLED: 'false' });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,6 +45,22 @@ describe('BinanceFuturesApiClient', () => {
 
     await expect(new BinanceFuturesApiClient(config).getOpenInterest('NOPEUSDT')).rejects.toThrow(
       'Invalid symbol.',
+    );
+  });
+
+  it('includes Retry-After hint on Futures HTTP 429 responses', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: -1003, msg: 'Too many requests.' }), {
+          status: 429,
+          headers: { 'Retry-After': '15' },
+        }),
+      ),
+    );
+
+    await expect(new BinanceFuturesApiClient(config).getOpenInterest('BTCUSDT')).rejects.toThrow(
+      'Binance Futures returned HTTP 429: Too many requests. (retry after 15s)',
     );
   });
 });

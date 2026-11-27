@@ -21,10 +21,12 @@ import { WarehouseMetadataStore } from './metadata-store.js';
 import {
   inferFileExtension,
   isPathInside,
+  isStrictSubpath,
   partitionSegment,
   resolveAllowedImportPath,
   sqlString,
   validatePartitionValue,
+  validateTimeWindow,
 } from './path-utils.js';
 import type {
   CandleQuery,
@@ -285,6 +287,9 @@ export class WarehouseService {
     mkdirSync(this.tempRoot, { recursive: true });
     for (const root of this.importRoots) mkdirSync(root, { recursive: true });
     this.metadata = new WarehouseMetadataStore(config.WAREHOUSE_METADATA_DB_PATH);
+    const staleImportAgeMs = Math.max(config.WAREHOUSE_DOWNLOAD_TIMEOUT_MS * 2, 15 * 60_000);
+    this.metadata.recoverStaleImports(staleImportAgeMs);
+    this.sweepStaleTempDirectories(staleImportAgeMs);
     // temp_directory and memory_limit are instance-wide in DuckDB, so setting them once
     // here covers every short-lived connection this service opens for imports and queries.
     this.instance = DuckDBInstance.create(':memory:', {
@@ -363,6 +368,7 @@ export class WarehouseService {
     },
     window: TapeFileWindow = {},
   ): Record<string, unknown> {
+    validateTimeWindow(window);
     return this.metadata.coverageGaps(
       {
         dataset: validatePartitionValue(selection.dataset, 'dataset'),
@@ -387,6 +393,7 @@ export class WarehouseService {
   public async queryCandles(query: CandleQuery): Promise<unknown[]> {
     const selection = this.prepareCandleSelection(query);
     safeNumber(query.limit, 'limit', { integer: true, minimum: 1 });
+    validateTimeWindow(query);
     const files = this.existingCandleFiles(selection);
     if (files.length === 0) return [];
     const conditions: string[] = [];
@@ -406,7 +413,7 @@ export class WarehouseService {
              taker_buy_quote_asset_volume, dataset, source, market, symbol, interval
       FROM read_parquet([${fileList}], union_by_name = true)
       ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
-      QUALIFY row_number() OVER (PARTITION BY open_time ORDER BY imported_at DESC) = 1
+      QUALIFY row_number() OVER (PARTITION BY open_time ORDER BY imported_at DESC, import_id DESC) = 1
       ORDER BY open_time DESC
       LIMIT ${query.limit}`;
     return this.readRows(sql, values);
@@ -423,7 +430,7 @@ export class WarehouseService {
       WITH deduplicated AS (
         SELECT open_time
         FROM read_parquet([${fileList}], union_by_name = true)
-        QUALIFY row_number() OVER (PARTITION BY open_time ORDER BY imported_at DESC) = 1
+        QUALIFY row_number() OVER (PARTITION BY open_time ORDER BY imported_at DESC, import_id DESC) = 1
       )
       SELECT COUNT(*) AS row_count, MIN(open_time) AS min_open_time,
              MAX(open_time) AS max_open_time
@@ -444,6 +451,7 @@ export class WarehouseService {
   public async queryTrades(query: TapeQuery): Promise<unknown[]> {
     const prepared = this.prepareTapeSelection(query);
     safeNumber(query.limit, 'limit', { integer: true, minimum: 1 });
+    validateTimeWindow(query);
     if (query.groupBy !== undefined && query.groupBy !== 'price') {
       throw new Error("groupBy only accepts 'price'.");
     }
@@ -474,6 +482,7 @@ export class WarehouseService {
     window: TapeFileWindow = {},
   ): Promise<Record<string, unknown>> {
     const prepared = this.prepareTapeSelection(selection);
+    validateTimeWindow(window);
     // Without a window this scans every file the symbol has ever produced, so it is the one
     // path that grows with the age of the warehouse rather than with the query. Callers
     // that only need to know whether a day is covered should pass a window.
@@ -486,7 +495,8 @@ export class WarehouseService {
         SELECT event_time, market
         FROM read_parquet([${files.map(sqlString).join(', ')}], union_by_name = true)
         QUALIFY row_number() OVER (
-          PARTITION BY market, ${TAPE_PRIMARY_KEYS[prepared.dataset]} ORDER BY imported_at DESC
+          PARTITION BY market, ${TAPE_PRIMARY_KEYS[prepared.dataset]}
+          ORDER BY imported_at DESC, import_id DESC
         ) = 1
       )
       SELECT COUNT(*) AS row_count, MIN(event_time) AS min_event_time,
@@ -506,6 +516,7 @@ export class WarehouseService {
     window: TapeFileWindow = {},
   ): Promise<Record<string, unknown>> {
     const prepared = this.prepareSeriesSelection(selection);
+    validateTimeWindow(window);
     const variant = SERIES_VARIANTS[prepared.dataset];
     const files = this.existingSeriesFiles(prepared, window);
     if (files.length === 0) {
@@ -517,7 +528,7 @@ export class WarehouseService {
         SELECT event_time
         FROM read_parquet([${files.map(sqlString).join(', ')}], union_by_name = true)
         QUALIFY row_number() OVER (
-          PARTITION BY ${dedupKey} ORDER BY imported_at DESC
+          PARTITION BY ${dedupKey} ORDER BY imported_at DESC, import_id DESC
         ) = 1
       )
       SELECT COUNT(*) AS row_count, MIN(event_time) AS min_event_time,
@@ -544,11 +555,7 @@ export class WarehouseService {
     // able to hide a bad argument: the same request would otherwise succeed or fail
     // depending on whether anything happens to be imported for the symbol.
     if (query.percentage !== undefined) {
-      // Finite first: a NaN is wrong regardless of which dataset was asked for, and saying
-      // so beats pointing at the dataset.
-      if (!Number.isFinite(query.percentage)) {
-        throw new Error('percentage must be a finite number.');
-      }
+      safeNumber(query.percentage, 'percentage');
       if (prepared.dataset !== 'bookdepth') {
         throw new Error('percentage is only available for the bookdepth dataset.');
       }
@@ -560,6 +567,7 @@ export class WarehouseService {
       throw new Error('bucketSeconds must be a positive integer.');
     }
     safeNumber(query.limit, 'limit', { integer: true, minimum: 1 });
+    validateTimeWindow(query);
     const files = this.existingSeriesFiles(prepared, query);
     if (files.length === 0) return [];
 
@@ -587,7 +595,7 @@ export class WarehouseService {
         `SELECT ${selected}, dataset, source, market, symbol
          FROM read_parquet([${fileList}], union_by_name = true)
          ${where}
-         QUALIFY row_number() OVER (PARTITION BY ${dedupKey} ORDER BY imported_at DESC) = 1
+         QUALIFY row_number() OVER (PARTITION BY ${dedupKey} ORDER BY imported_at DESC, import_id DESC) = 1
          ORDER BY event_time DESC
          LIMIT ${query.limit}`,
         values,
@@ -609,7 +617,7 @@ export class WarehouseService {
         SELECT ${selected}, market, symbol
         FROM read_parquet([${fileList}], union_by_name = true)
         ${where}
-        QUALIFY row_number() OVER (PARTITION BY ${dedupKey} ORDER BY imported_at DESC) = 1
+        QUALIFY row_number() OVER (PARTITION BY ${dedupKey} ORDER BY imported_at DESC, import_id DESC) = 1
       )
       SELECT time_bucket(INTERVAL '${query.bucketSeconds} seconds', event_time) AS bucket_start${keySelect},
              ${aggregates}
@@ -1207,7 +1215,8 @@ export class WarehouseService {
       FROM read_parquet([${files.map(sqlString).join(', ')}], union_by_name = true)
       ${clause}
       QUALIFY row_number() OVER (
-        PARTITION BY market, ${TAPE_PRIMARY_KEYS[selection.dataset]} ORDER BY imported_at DESC
+        PARTITION BY market, ${TAPE_PRIMARY_KEYS[selection.dataset]}
+        ORDER BY imported_at DESC, import_id DESC
       ) = 1
       ORDER BY event_time DESC
       LIMIT ${query.limit}`;
@@ -1236,7 +1245,8 @@ export class WarehouseService {
         FROM read_parquet([${files.map(sqlString).join(', ')}], union_by_name = true)
         ${clause}
         QUALIFY row_number() OVER (
-          PARTITION BY market, ${TAPE_PRIMARY_KEYS[selection.dataset]} ORDER BY imported_at DESC
+          PARTITION BY market, ${TAPE_PRIMARY_KEYS[selection.dataset]}
+          ORDER BY imported_at DESC, import_id DESC
         ) = 1
       ),
       bucketed AS (
@@ -1298,7 +1308,8 @@ export class WarehouseService {
         FROM read_parquet([${files.map(sqlString).join(', ')}], union_by_name = true)
         ${clause}
         QUALIFY row_number() OVER (
-          PARTITION BY market, ${TAPE_PRIMARY_KEYS[selection.dataset]} ORDER BY imported_at DESC
+          PARTITION BY market, ${TAPE_PRIMARY_KEYS[selection.dataset]}
+          ORDER BY imported_at DESC, import_id DESC
         ) = 1
       )
       -- One row per level rather than one per level and side: the footprint reads
@@ -1367,9 +1378,25 @@ export class WarehouseService {
     }
   }
 
+  private sweepStaleTempDirectories(maxAgeMs: number): void {
+    const cutoffMs = Date.now() - maxAgeMs;
+    for (const entry of readdirSync(this.tempRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (!entry.name.startsWith('download-') && !entry.name.startsWith('extract-')) continue;
+      const candidate = join(this.tempRoot, entry.name);
+      try {
+        if (statSync(candidate).mtimeMs <= cutoffMs) {
+          this.removeTemporaryDirectory(candidate);
+        }
+      } catch {
+        // Ignore entries removed concurrently.
+      }
+    }
+  }
+
   private removeTemporaryDirectory(directory: string): void {
     const resolvedDirectory = resolve(directory);
-    if (!isPathInside(resolvedDirectory, this.tempRoot) || resolvedDirectory === this.tempRoot) {
+    if (!isStrictSubpath(resolvedDirectory, this.tempRoot)) {
       throw new Error('Refused to remove a path outside the configured warehouse temp directory.');
     }
     rmSync(resolvedDirectory, { recursive: true, force: true });
@@ -1377,10 +1404,7 @@ export class WarehouseService {
 
   private removeOutputDirectory(directory: string): void {
     const resolvedDirectory = resolve(directory);
-    if (
-      !isPathInside(resolvedDirectory, this.parquetRoot) ||
-      resolvedDirectory === this.parquetRoot
-    ) {
+    if (!isStrictSubpath(resolvedDirectory, this.parquetRoot)) {
       throw new Error('Refused to remove a path outside the configured Parquet root.');
     }
     rmSync(resolvedDirectory, { recursive: true, force: true });

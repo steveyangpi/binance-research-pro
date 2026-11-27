@@ -7,6 +7,7 @@ import { registerAccountTools } from '../src/mcp/register-account-tools.js';
 import { registerFuturesTools } from '../src/mcp/register-futures-tools.js';
 import { registerMarketTools } from '../src/mcp/register-tools.js';
 import { registerWarehouseTools } from '../src/mcp/register-warehouse-tools.js';
+import { futuresOrderBookLimitSchema, symbolSchema } from '../src/mcp/schemas.js';
 import type { WarehouseService } from '../src/warehouse/warehouse-service.js';
 
 type ToolHandler = (arguments_: Record<string, unknown>) => Promise<{ isError?: boolean }>;
@@ -405,5 +406,49 @@ describe('MCP tool registration contracts', () => {
     await expect(
       capture.handlers.get('get_candles')!({ symbol: 'BTCUSDT', interval: '1h', limit: 200 }),
     ).resolves.toMatchObject({ isError: true });
+  });
+
+  it('validates 4-char/underscore symbols and discrete futures order-book limits', () => {
+    for (const valid of ['wbtc', 'ABTC', 'SBTC', 'BTCUSDT_261225']) {
+      expect(symbolSchema.parse(valid)).toBe(valid.toUpperCase());
+    }
+    for (const invalid of ['A', '_BTC', 'BTC-USDT']) {
+      expect(() => symbolSchema.parse(invalid)).toThrow();
+    }
+
+    for (const limit of [5, 10, 20, 50, 100, 500, 1000]) {
+      expect(futuresOrderBookLimitSchema.parse(limit)).toBe(limit);
+    }
+    for (const invalidLimit of [1, 25, 200, 2000]) {
+      expect(() => futuresOrderBookLimitSchema.parse(invalidLimit)).toThrow();
+    }
+  });
+
+  it('does not mutate cached ticker arrays when sorting market overviews', async () => {
+    const spotCapture = new ToolCapture();
+    const cachedSpot = [
+      { symbol: 'ETHUSDT', quoteVolume: 10 },
+      { symbol: 'BTCUSDT', quoteVolume: 50 },
+    ];
+    registerMarketTools(
+      spotCapture as unknown as McpServer,
+      { marketOverview: async () => cachedSpot } as unknown as MarketAnalysisService,
+    );
+
+    await spotCapture.handlers.get('market_overview')!({ symbol: 'BTCUSDT' });
+    expect(cachedSpot.map((row) => row.symbol)).toEqual(['ETHUSDT', 'BTCUSDT']);
+
+    const futuresCapture = new ToolCapture();
+    const cachedFutures = [
+      { symbol: 'ETHUSDT', quoteVolume: 10 },
+      { symbol: 'BTCUSDT', quoteVolume: 50 },
+    ];
+    registerFuturesTools(
+      futuresCapture as unknown as McpServer,
+      { marketOverview: async () => cachedFutures } as unknown as FuturesAnalysisService,
+    );
+
+    await futuresCapture.handlers.get('futures_market_overview')!({ symbol: 'BTCUSDT' });
+    expect(cachedFutures.map((row) => row.symbol)).toEqual(['ETHUSDT', 'BTCUSDT']);
   });
 });

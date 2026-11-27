@@ -55,6 +55,11 @@ function isZeroDecimal(value: string): boolean {
   return decimalParts(value).units === 0n;
 }
 
+function normalizeMarginType(value: string): string {
+  const lower = value.trim().toLowerCase();
+  return lower === 'crossed' ? 'cross' : lower;
+}
+
 const spotAccountSchema = z
   .object({
     accountType: z.string().optional(),
@@ -78,12 +83,24 @@ const futuresPositionSchema = z
     markPrice: numericString,
     unRealizedProfit: numericString,
     liquidationPrice: numericString,
-    leverage: numericString,
-    marginType: z.string(),
+    leverage: z.union([numericString, z.number().int().positive()]).optional(),
+    marginType: z.string().optional(),
     isolatedMargin: numericString,
+    isolatedWallet: numericString.optional(),
+    initialMargin: numericString.optional(),
+    maintMargin: numericString.optional(),
+    marginAsset: z.string().optional(),
     notional: numericString.optional(),
     positionSide: z.string(),
     updateTime: z.number(),
+  })
+  .passthrough();
+
+const futuresSymbolConfigSchema = z
+  .object({
+    symbol: z.string(),
+    marginType: z.string(),
+    leverage: z.union([numericString, z.number().int().positive()]),
   })
   .passthrough();
 
@@ -132,7 +149,9 @@ export class AccountReadService {
   }
 
   public async spotAccountOverview(profileId?: string, includeZeroBalances = false) {
-    const response = await this.client.get<unknown>('spot', profileId, '/api/v3/account');
+    const response = await this.client.get<unknown>('spot', profileId, '/api/v3/account', {
+      omitZeroBalances: includeZeroBalances ? undefined : 'true',
+    });
     const account = spotAccountSchema.parse(response.data);
     const balances = account.balances
       .map((balance) => ({
@@ -157,10 +176,32 @@ export class AccountReadService {
       '/fapi/v3/positionRisk',
       { symbol },
     );
-    const positions = z
-      .array(futuresPositionSchema)
-      .parse(response.data)
-      .map((position) => ({
+    const rawPositions = z.array(futuresPositionSchema).parse(response.data);
+    const visible = rawPositions.filter(
+      (position) => includeFlat || !isZeroDecimal(position.positionAmt),
+    );
+    const configBySymbol = new Map<string, { leverage: string; marginType: string }>();
+    if (
+      visible.some(
+        (position) => position.leverage === undefined || position.marginType === undefined,
+      )
+    ) {
+      const configResponse = await this.client.get<unknown>(
+        'usd-m-futures',
+        response.profileId,
+        '/fapi/v1/symbolConfig',
+        { symbol },
+      );
+      for (const entry of z.array(futuresSymbolConfigSchema).parse(configResponse.data)) {
+        configBySymbol.set(entry.symbol, {
+          leverage: String(entry.leverage),
+          marginType: normalizeMarginType(entry.marginType),
+        });
+      }
+    }
+    const positions = visible.map((position) => {
+      const symbolConfig = configBySymbol.get(position.symbol);
+      return {
         symbol: position.symbol,
         positionSide: position.positionSide,
         positionAmount: position.positionAmt,
@@ -169,17 +210,26 @@ export class AccountReadService {
         markPrice: position.markPrice,
         unrealizedProfit: position.unRealizedProfit,
         liquidationPrice: position.liquidationPrice,
-        leverage: position.leverage,
-        marginType: position.marginType,
+        leverage:
+          position.leverage !== undefined
+            ? String(position.leverage)
+            : (symbolConfig?.leverage ?? null),
+        marginType:
+          position.marginType !== undefined
+            ? normalizeMarginType(position.marginType)
+            : (symbolConfig?.marginType ?? null),
         isolatedMargin: position.isolatedMargin,
+        isolatedWallet: position.isolatedWallet ?? null,
+        initialMargin: position.initialMargin ?? null,
+        maintMargin: position.maintMargin ?? null,
+        marginAsset: position.marginAsset ?? null,
         notional: position.notional ?? null,
         updateTime: position.updateTime,
-      }));
+      };
+    });
     return {
       profileId: response.profileId,
-      positions: positions.filter(
-        (position) => includeFlat || !isZeroDecimal(position.positionAmount),
-      ),
+      positions,
     };
   }
 

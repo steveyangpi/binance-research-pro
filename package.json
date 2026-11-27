@@ -2,12 +2,13 @@
   "name": "binance-research-pro-workspace",
   "version": "1.1.2",
   "private": true,
-  "description": "Monorepo for the Binance Research Pro Codex plugin and private MCP server",
+  "description": "Monorepo for the Binance Research Pro Codex and Claude Code plugins and private MCP server",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
     "build": "npm run build --workspace packages/mcp",
+    "typecheck:test": "npm run typecheck:test --workspace packages/mcp",
     "dev:mcp": "npm run dev --workspace packages/mcp",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -23,7 +24,7 @@
     "check:versions": "node scripts/check-version-sync.mjs",
     "check:plugin-release": "node scripts/check-version-sync.mjs --require-current",
     "check:final-release": "npm run plugin:release-check && node scripts/check-version-sync.mjs --require-current --require-final-tag",
-    "check": "npm run format:check && npm run lint && npm run build && npm run test && npm run test:mcp && npm run check:plugin && npm run check:skill-tools && npm run check:versions",
+    "check": "npm run format:check && npm run lint && npm run typecheck:test && npm run build && npm run test && npm run test:mcp && npm run check:plugin && npm run check:skill-tools && npm run check:versions",
     "release:check": "npm run check && npm run test:package",
     "plugin:release-check": "npm run check && npm run check:claude-plugin && npm run check:plugin-release"
   },

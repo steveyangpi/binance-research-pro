@@ -27,6 +27,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "lint": "eslint .",
@@ -37,7 +38,7 @@
     "test:mcp:live": "node scripts/mcp-smoke-test.mjs --live",
     "test:warehouse:live": "npm run build && node scripts/warehouse-live-import.mjs",
     "test:package": "npm run build && node scripts/package-smoke-test.mjs",
-    "check": "npm run format:check && npm run lint && npm run build && npm run test",
+    "check": "npm run format:check && npm run lint && npm run typecheck:test && npm run build && npm run test",
     "prepack": "npm run build"
   },
   "dependencies": {

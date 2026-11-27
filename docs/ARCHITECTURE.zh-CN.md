@@ -1,6 +1,6 @@
 # 架构
 
-## 两个交付物
+## 交付物
 
 仓库生成三个协调发布的交付物：
 
@@ -21,7 +21,7 @@ Codex 插件                          Claude Code 插件
 
 ## 运行流程
 
-1. Codex 加载 `.codex-plugin/plugin.json`；Claude Code 加载 `.claude-plugin/plugin.json`；两者发现相同的五个共享 Skills。
+1. Codex 加载 `.codex-plugin/plugin.json`；Claude Code 加载 `.claude-plugin/plugin.json`；两者发现相同的六个共享 Skills。
 2. 两个客户端分别通过自己的 MCP 配置，以 `npx` 启动同一个固定版本的私有包。
 3. Codex 只转发 `env_vars` 中列出的可选变量；Claude Code 继承宿主机环境变量。
 4. MCP Server 通过 stdio JSON-RPC 暴露公共市场、可选私有账户读取与本地仓库工具。
@@ -35,7 +35,7 @@ Codex 插件                          Claude Code 插件
 - 账户读取层：按隔离 Profile ID 选择签名的 Spot 与 USD-M `USER_DATA` GET endpoint；响应不缓存、不持久化。
 - 短期缓存：合并并发请求并应用短 TTL。
 - 持久缓存：便携数据目录下的可选 SQLite 缓存。
-- 历史仓库：DuckDB 元数据与分区 Parquet，支持 K 线以及 Binance 逐笔数据集（`trades`、`aggtrades`）；导入源必须位于允许的本地根目录或通过 HTTPS 校验。
+- 历史仓库：SQLite 元数据与由 DuckDB 查询的分区 Parquet，支持 K 线、Binance 逐笔数据集（`trades`、`aggtrades`）及 USD-M 快照序列（`metrics`、`bookdepth`）；导入源必须位于允许的本地根目录或通过 HTTPS 校验。
 
 ## 信任边界
 

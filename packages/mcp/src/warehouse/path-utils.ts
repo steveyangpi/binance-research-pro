@@ -28,6 +28,33 @@ export function isPathInside(path: string, root: string): boolean {
   );
 }
 
+export function isStrictSubpath(path: string, root: string): boolean {
+  const pathDifference = relative(root, path);
+  return (
+    pathDifference !== '' &&
+    !pathDifference.startsWith(`..${sep}`) &&
+    pathDifference !== '..' &&
+    !isAbsolute(pathDifference)
+  );
+}
+
+export function validateTimeWindow(window: {
+  startTime?: string | undefined;
+  endTime?: string | undefined;
+}): void {
+  const startMs = window.startTime === undefined ? undefined : Date.parse(window.startTime);
+  if (startMs !== undefined && !Number.isFinite(startMs)) {
+    throw new Error('startTime must be a valid ISO-8601 timestamp.');
+  }
+  const endMs = window.endTime === undefined ? undefined : Date.parse(window.endTime);
+  if (endMs !== undefined && !Number.isFinite(endMs)) {
+    throw new Error('endTime must be a valid ISO-8601 timestamp.');
+  }
+  if (startMs !== undefined && endMs !== undefined && startMs > endMs) {
+    throw new Error('startTime must not be later than endTime.');
+  }
+}
+
 /** Resolve symlinks before checking roots so an import cannot escape through a junction. */
 export function resolveAllowedImportPath(inputPath: string, allowedRoots: string[]): string {
   const resolvedPath = resolve(inputPath);

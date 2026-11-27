@@ -55,4 +55,36 @@ describe('MarketAnalysisService and FuturesAnalysisService zero-value guards', (
       bidAskImbalance: null,
     });
   });
+
+  it('batches Spot compareMarkets into one get24hTickers request sorted by quoteVolume', async () => {
+    const config = loadConfig({ BINANCE_PERSISTENT_CACHE_ENABLED: 'false' });
+    const get24hTickers = vi.fn().mockResolvedValue([
+      {
+        symbol: 'ETHUSDT',
+        lastPrice: 3000,
+        priceChangePercent: 1,
+        quoteVolume: 200,
+        highPrice: 3100,
+        lowPrice: 2900,
+      },
+      {
+        symbol: 'BTCUSDT',
+        lastPrice: 90000,
+        priceChangePercent: 2,
+        quoteVolume: 500,
+        highPrice: 91000,
+        lowPrice: 89000,
+      },
+    ]);
+    const service = new MarketAnalysisService(
+      { get24hTickers } as unknown as BinanceApiClient,
+      new TtlCache(),
+      config,
+    );
+
+    const compared = await service.compareMarkets(['ETHUSDT', 'BTCUSDT']);
+    expect(get24hTickers).toHaveBeenCalledTimes(1);
+    expect(get24hTickers).toHaveBeenCalledWith(['ETHUSDT', 'BTCUSDT']);
+    expect(compared.map((item) => item.symbol)).toEqual(['BTCUSDT', 'ETHUSDT']);
+  });
 });

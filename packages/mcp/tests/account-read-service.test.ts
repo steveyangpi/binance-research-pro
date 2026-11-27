@@ -185,4 +185,122 @@ describe('AccountReadService', () => {
       /^Decimal exponent is out of supported range\.$/,
     );
   });
+
+  it('merges /fapi/v1/symbolConfig when /fapi/v3/positionRisk omits leverage and marginType', async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({
+        profileId: 'readonly',
+        data: [
+          {
+            symbol: 'BTCUSDT',
+            positionAmt: '0.050',
+            entryPrice: '65420.50',
+            breakEvenPrice: '65453.21',
+            markPrice: '65810.00',
+            unRealizedProfit: '19.47500000',
+            liquidationPrice: '64850.20',
+            isolatedMargin: '0.00000000',
+            isolatedWallet: '0.00000000',
+            initialMargin: '164.52500000',
+            maintMargin: '13.16200000',
+            marginAsset: 'USDT',
+            notional: '3290.50000000',
+            positionSide: 'BOTH',
+            updateTime: 1_750_000_000_000,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        profileId: 'readonly',
+        data: [
+          {
+            symbol: 'BTCUSDT',
+            marginType: 'CROSSED',
+            isAutoAddMargin: false,
+            leverage: 20,
+            maxNotionalValue: '25000000',
+          },
+        ],
+      });
+    const service = new AccountReadService(
+      {} as AccountProfileStore,
+      { get } as unknown as AccountApiClient,
+    );
+
+    const result = await service.futuresPositions('readonly', 'BTCUSDT');
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenNthCalledWith(1, 'usd-m-futures', 'readonly', '/fapi/v3/positionRisk', {
+      symbol: 'BTCUSDT',
+    });
+    expect(get).toHaveBeenNthCalledWith(2, 'usd-m-futures', 'readonly', '/fapi/v1/symbolConfig', {
+      symbol: 'BTCUSDT',
+    });
+    expect(result.positions).toEqual([
+      {
+        symbol: 'BTCUSDT',
+        positionSide: 'BOTH',
+        positionAmount: '0.050',
+        entryPrice: '65420.50',
+        breakEvenPrice: '65453.21',
+        markPrice: '65810.00',
+        unrealizedProfit: '19.47500000',
+        liquidationPrice: '64850.20',
+        leverage: '20',
+        marginType: 'cross',
+        isolatedMargin: '0.00000000',
+        isolatedWallet: '0.00000000',
+        initialMargin: '164.52500000',
+        maintMargin: '13.16200000',
+        marginAsset: 'USDT',
+        notional: '3290.50000000',
+        updateTime: 1_750_000_000_000,
+      },
+    ]);
+  });
+
+  it('skips /fapi/v1/symbolConfig when only flat positions are returned and includeFlat is false', async () => {
+    const get = vi.fn().mockResolvedValueOnce({
+      profileId: 'readonly',
+      data: [
+        {
+          symbol: 'BTCUSDT',
+          positionAmt: '0.000',
+          entryPrice: '0',
+          markPrice: '65810.00',
+          unRealizedProfit: '0',
+          liquidationPrice: '0',
+          isolatedMargin: '0',
+          positionSide: 'BOTH',
+          updateTime: 1_750_000_000_000,
+        },
+      ],
+    });
+    const service = new AccountReadService(
+      {} as AccountProfileStore,
+      { get } as unknown as AccountApiClient,
+    );
+
+    const result = await service.futuresPositions('readonly');
+    expect(result.positions).toEqual([]);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes omitZeroBalances=true by default on spotAccountOverview', async () => {
+    const fixture = serviceFor({
+      accountType: 'SPOT',
+      updateTime: 1_750_000_000_000,
+      balances: [],
+    });
+
+    await fixture.service.spotAccountOverview('readonly', false);
+    expect(fixture.client.get).toHaveBeenLastCalledWith('spot', 'readonly', '/api/v3/account', {
+      omitZeroBalances: 'true',
+    });
+
+    await fixture.service.spotAccountOverview('readonly', true);
+    expect(fixture.client.get).toHaveBeenLastCalledWith('spot', 'readonly', '/api/v3/account', {
+      omitZeroBalances: undefined,
+    });
+  });
 });

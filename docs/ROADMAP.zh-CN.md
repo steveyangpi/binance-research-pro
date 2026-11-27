@@ -2,9 +2,9 @@
 
 ## 当前研究产品
 
-- Codex 插件与私有 MCP 源码位于同一个可审查 monorepo。
+- Codex 与 Claude Code 插件适配层及私有 MCP 源码位于同一个可审查 monorepo。
 - 使用固定私有包跨机器启动，不依赖源码路径。
-- 提供 Spot、USD-M Futures、本地历史、风险审查和可选只读账户 Skills。
+- 提供 Spot、USD-M Futures、本地历史、订单流、风险审查和可选只读账户 Skills。
 - 使用隔离 Ed25519 `USER_DATA` Profile 读取账户，不包含状态修改 endpoint。
 - 提供内存/SQLite 缓存和 DuckDB/Parquet 历史存储。
 - 支持历史 K 线以及 Binance 逐笔数据集（原始 `trades` 与 `aggtrades`），覆盖 Spot 与 USD-M，具备按市场去重、文件级时间裁剪与分桶聚合。

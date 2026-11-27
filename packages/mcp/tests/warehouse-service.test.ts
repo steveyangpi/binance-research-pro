@@ -1,5 +1,5 @@
 import AdmZip from 'adm-zip';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -628,9 +628,9 @@ describe('WarehouseService tape datasets', () => {
     await expect(service.importFile({ ...base, market: 'binance' })).rejects.toThrow(
       "require market 'spot' or 'um'",
     );
-    await expect(service.importFile({ ...base, market: undefined })).rejects.toThrow(
-      'require market and symbol',
-    );
+    const { market: _omitted, ...withoutMarket } = base;
+    void _omitted;
+    await expect(service.importFile(withoutMarket)).rejects.toThrow('require market and symbol');
   });
 
   it('rejects a file whose column count does not match the labelled market', async () => {
@@ -1589,5 +1589,134 @@ describe('WarehouseService order flow and series', () => {
         limit: 1,
       }),
     ).rejects.toThrow('percentage is only available for the bookdepth dataset.');
+    await expect(
+      service.querySeries({
+        dataset: 'bookdepth',
+        market: 'um',
+        symbol: 'BTCUSDT',
+        percentage: Number.MAX_SAFE_INTEGER + 2,
+        limit: 1,
+      }),
+    ).rejects.toThrow('percentage must be at most');
+  });
+
+  it('rejects inverted startTime/endTime windows across warehouse queries and coverage', async () => {
+    const { service } = createWarehouse();
+    const inverted = {
+      startTime: '2026-08-03T00:00:00Z',
+      endTime: '2026-08-01T00:00:00Z',
+    };
+
+    await expect(
+      service.queryCandles({
+        dataset: 'candles',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+        limit: 10,
+        ...inverted,
+      }),
+    ).rejects.toThrow('startTime must not be later than endTime.');
+    await expect(
+      service.queryTrades({
+        dataset: 'trades',
+        market: 'spot',
+        symbol: 'BTCUSDT',
+        limit: 10,
+        ...inverted,
+      }),
+    ).rejects.toThrow('startTime must not be later than endTime.');
+    await expect(
+      service.querySeries({
+        dataset: 'metrics',
+        market: 'um',
+        symbol: 'BTCUSDT',
+        limit: 10,
+        ...inverted,
+      }),
+    ).rejects.toThrow('startTime must not be later than endTime.');
+    await expect(
+      service.tapeDataRange({ dataset: 'trades', market: 'spot', symbol: 'BTCUSDT' }, inverted),
+    ).rejects.toThrow('startTime must not be later than endTime.');
+    await expect(
+      service.seriesDataRange({ dataset: 'metrics', market: 'um', symbol: 'BTCUSDT' }, inverted),
+    ).rejects.toThrow('startTime must not be later than endTime.');
+    expect(() =>
+      service.coverage({ dataset: 'trades', market: 'spot', symbol: 'BTCUSDT' }, inverted),
+    ).toThrow('startTime must not be later than endTime.');
+  });
+
+  it('clips coveredDays to the requested coverage window when a wide file overlaps it', async () => {
+    const { importRoot, service } = createWarehouse();
+    await service.importFile({
+      dataset: 'trades',
+      source: 'fixture',
+      profile: 'binance-trades',
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      path: writeFixture(
+        importRoot,
+        'wide.csv',
+        [
+          '6659866981,80341.83,0.001,80.34,1788220800000000,False,True', // 2026-09-01
+          '6659866982,80342.50,0.002,160.68,1790726400000000,True,False', // 2026-09-30
+        ].join('\n'),
+      ),
+    });
+
+    const clipped = service.coverage(
+      { dataset: 'trades', source: 'fixture', market: 'spot', symbol: 'BTCUSDT' },
+      { startTime: '2026-09-10T00:00:00Z', endTime: '2026-09-12T23:59:59Z' },
+    );
+    expect(clipped).toMatchObject({
+      expectedDayCount: 3,
+      coveredDayCount: 3,
+      missingDayCount: 0,
+      firstDay: '2026-09-10',
+      lastDay: '2026-09-12',
+      coveredDays: ['2026-09-10', '2026-09-11', '2026-09-12'],
+    });
+  });
+
+  it('recovers stale running import jobs and sweeps stale temp directories on startup', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'binance-mcp-recovery-'));
+    temporaryDirectories.push(directory);
+    const importRoot = join(directory, 'imports');
+    const tempDir = join(directory, 'tmp');
+    mkdirSync(importRoot);
+    mkdirSync(tempDir);
+
+    const staleTemp = join(tempDir, 'download-stale');
+    const freshTemp = join(tempDir, 'download-fresh');
+    mkdirSync(staleTemp);
+    mkdirSync(freshTemp);
+    const oldTime = new Date(Date.now() - 60 * 60_000);
+    utimesSync(staleTemp, oldTime, oldTime);
+
+    const dbPath = join(directory, 'metadata.sqlite');
+    const store = new WarehouseMetadataStore(dbPath);
+    const internals = store as unknown as { database: { exec: (sql: string) => void } };
+    internals.database.exec(`
+      INSERT INTO import_jobs(id, source_uri, dataset, source, profile, market, symbol,
+                              interval, options_key, checksum_sha256, input_size_bytes,
+                              status, created_at)
+      VALUES
+        ('stale-job', 'u1', 'trades', 'src', 'binance-trades', 'spot', 'BTCUSDT', NULL, '{}', 'a', 1, 'running', '${oldTime.toISOString()}'),
+        ('fresh-job', 'u2', 'trades', 'src', 'binance-trades', 'spot', 'BTCUSDT', NULL, '{}', 'b', 1, 'running', '${new Date().toISOString()}')
+    `);
+    store.close();
+
+    const recovered = new WarehouseService(
+      loadConfig({
+        WAREHOUSE_PARQUET_ROOT: join(directory, 'parquet'),
+        WAREHOUSE_METADATA_DB_PATH: dbPath,
+        WAREHOUSE_TEMP_DIR: tempDir,
+        WAREHOUSE_IMPORT_ROOTS: importRoot,
+      }),
+    );
+    services.push(recovered);
+
+    expect(recovered.status().importJobs).toEqual({ failed: 1, running: 1 });
+    expect(() => rmSync(staleTemp)).toThrow();
+    expect(() => rmSync(freshTemp, { recursive: true })).not.toThrow();
   });
 });

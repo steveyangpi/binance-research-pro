@@ -2,9 +2,9 @@
 
 ## Current research product
 
-- Codex plugin and private MCP source in one reviewed monorepo.
+- Codex and Claude Code plugin adapters plus private MCP source in one reviewed monorepo.
 - Portable, exact private-package launch without checkout paths.
-- Spot, USD-M Futures, local history, risk-review, and optional read-only account Skills.
+- Spot, USD-M Futures, local history, order-flow, risk-review, and optional read-only account Skills.
 - Isolated Ed25519 `USER_DATA` profiles for account reads, with no mutation endpoints.
 - In-memory/SQLite caching and DuckDB/Parquet historical storage.
 - Historical Kline plus Binance tape datasets (raw `trades` and `aggtrades`) for Spot and USD-M, with market-scoped deduplication, file-level time pruning, and bucketed aggregation.

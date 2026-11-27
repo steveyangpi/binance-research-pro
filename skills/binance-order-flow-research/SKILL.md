@@ -32,17 +32,12 @@ happened; none of it observes resting intent.
    inside percentage bands, not per-level queues, and the per-level best-bid/ask feed
    stopped in early 2024. Never assert queue position or cancellation behaviour.
 
-## What is imported today — check before asserting
+## Check what is imported before asserting
 
 Coverage is the first thing to verify, because the analyses below are only possible where
-the data exists. This list is a snapshot and grows; re-check it rather than trusting it.
-
-```text
-aggtrades    spot and um, BTCUSDT — 2026-08 plus parts of 2026-09
-trades       NOT IMPORTED. No raw fills are in the warehouse at all
-metrics      um only, BTCUSDT — same symbol and periods as the aggtrades above
-bookdepth    um only, BTCUSDT, 2026-08
-```
+the data exists. Never assume which datasets, markets, or dates are present locally —
+inspect `warehouse_list_datasets` first, then run `warehouse_coverage` for the target
+dataset, market, symbol, and requested window before making any claim.
 
 ### Check coverage before analysing, and fill gaps before you analyse around them
 

@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { validateTimeWindow } from './path-utils.js';
 import type {
   CandleSelection,
   ImportCompletion,
@@ -276,6 +277,21 @@ export class WarehouseMetadataStore {
       .run(message.slice(0, 2000), new Date().toISOString(), id);
   }
 
+  public recoverStaleImports(maxAgeMs: number, nowMs: number = Date.now()): number {
+    const cutoffIso = new Date(nowMs - maxAgeMs).toISOString();
+    const nowIso = new Date(nowMs).toISOString();
+    const result = this.database
+      .prepare(
+        `UPDATE import_jobs
+         SET status = 'failed',
+             error_message = 'Import interrupted before completion.',
+             completed_at = ?
+         WHERE status = 'running' AND created_at <= ?`,
+      )
+      .run(nowIso, cutoffIso);
+    return Number(result.changes);
+  }
+
   public status(): Record<string, unknown> {
     const jobs = this.database
       .prepare(`SELECT status, COUNT(*) AS count FROM import_jobs GROUP BY status`)
@@ -364,6 +380,7 @@ export class WarehouseMetadataStore {
     selection: { dataset: string; market: string; symbol: string; source?: string },
     window: TapeFileWindow,
   ): string[] {
+    validateTimeWindow(window);
     const where = ['profile = ?', 'dataset = ?', 'market = ?', 'symbol = ?'];
     const values: string[] = [profile, selection.dataset, selection.market, selection.symbol];
     if (selection.source !== undefined) {
@@ -409,6 +426,7 @@ export class WarehouseMetadataStore {
     window: TapeFileWindow = {},
     isFilePresent?: (path: string) => boolean,
   ): Record<string, unknown> {
+    validateTimeWindow(window);
     const where: string[] = ['dataset = ?'];
     const values: string[] = [selection.dataset];
     for (const [column, value] of [
@@ -442,31 +460,38 @@ export class WarehouseMetadataStore {
       )
       .all(...values) as Array<{ path: string; min_day: string; max_day: string }>;
 
-    const covered = new Set<string>();
+    const rawCovered = new Set<string>();
     for (const row of rows) {
       if (isFilePresent !== undefined && !isFilePresent(row.path)) continue;
-      forEachDay(row.min_day, row.max_day, (day) => covered.add(day));
+      forEachDay(row.min_day, row.max_day, (day) => rawCovered.add(day));
     }
-    const allCoveredDays = [...covered].sort();
+    const rawSorted = [...rawCovered].sort();
+    // With no window the expected range is the selection's own span, which is exactly the
+    // case that matters: a gap between the first and last imported day is otherwise
+    // invisible behind a min/max pair.
+    const expectedFrom =
+      window.startTime === undefined ? (rawSorted[0] ?? null) : utcDay(window.startTime);
+    const expectedTo =
+      window.endTime === undefined ? (rawSorted.at(-1) ?? null) : utcDay(window.endTime);
+    const allCoveredDays = rawSorted.filter(
+      (day) =>
+        (expectedFrom === null || day >= expectedFrom) &&
+        (expectedTo === null || day <= expectedTo),
+    );
     const coveredDayCount = allCoveredDays.length;
     const coveredDays =
       coveredDayCount > MAX_LISTED_DAYS ? allCoveredDays.slice(0, MAX_LISTED_DAYS) : allCoveredDays;
     const coveredDaysTruncated = coveredDays.length < coveredDayCount;
     const firstDay = allCoveredDays[0] ?? null;
     const lastDay = allCoveredDays.at(-1) ?? null;
-    // With no window the expected range is the selection's own span, which is exactly the
-    // case that matters: a gap between the first and last imported day is otherwise
-    // invisible behind a min/max pair.
-    const expectedFrom = window.startTime === undefined ? firstDay : utcDay(window.startTime);
-    const expectedTo = window.endTime === undefined ? lastDay : utcDay(window.endTime);
     // Counted by walking the range rather than by measuring a materialised list, so a span
-    // past the list cap still reports its gap count exactly. Membership is tested directly
-    // because a window's overlapping files can cover days beyond the window itself.
+    // past the list cap still reports its gap count exactly. Membership is tested against
+    // rawCovered; within [expectedFrom, expectedTo] it matches allCoveredDays.
     const expectedDayCount = countDays(expectedFrom, expectedTo);
     const missingDays: string[] = [];
     let missingDayCount = 0;
     forEachDay(expectedFrom, expectedTo, (day) => {
-      if (covered.has(day)) return;
+      if (rawCovered.has(day)) return;
       missingDayCount += 1;
       if (missingDays.length < MAX_LISTED_DAYS) missingDays.push(day);
     });

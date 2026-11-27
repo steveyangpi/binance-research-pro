@@ -39,12 +39,13 @@ export class MarketAnalysisService {
   }
 
   public async compareMarkets(symbols: string[]) {
-    const results = await Promise.all(
-      symbols.map(async (symbol) => (await this.marketOverview(symbol))[0]),
+    const sortedKey = [...symbols].sort().join(',');
+    const results = await this.cache.getOrLoad(
+      `tickers:${sortedKey}`,
+      this.config.BINANCE_CACHE_TTL_MS,
+      () => this.client.get24hTickers(symbols),
     );
-    return results
-      .filter((result) => result !== undefined)
-      .sort((left, right) => right.quoteVolume - left.quoteVolume);
+    return [...results].sort((left, right) => right.quoteVolume - left.quoteVolume);
   }
 
   public async multiTimeframeAnalysis(symbol: string, intervals: string[], limit: number) {

@@ -33,16 +33,18 @@
 
 ### 本地数据仓库工具
 
-| MCP 工具                  | 说明                                                  |
-| ------------------------- | ----------------------------------------------------- |
-| `warehouse_import_file`   | 从白名单目录导入 CSV、ZIP 或 Parquet                  |
-| `warehouse_import_url`    | 下载并导入 HTTPS 文件，可校验 SHA-256                 |
-| `warehouse_status`        | 查看存储路径、限额与导入统计                          |
-| `warehouse_list_datasets` | 查看已导入数据集、标的、周期与时间范围                |
-| `warehouse_list_files`    | 查看 Parquet 文件及其导入元数据                       |
-| `warehouse_query_candles` | 查询并按开盘时间去重的历史 K 线                       |
-| `warehouse_data_range`    | 查询 K 线、逐笔成交或 USD-M 序列的行数及最早/最晚时间 |
-| `warehouse_coverage`      | 列出某数据集已导入与缺失的 UTC 日期                   |
+| MCP 工具                  | 说明                                                         |
+| ------------------------- | ------------------------------------------------------------ |
+| `warehouse_import_file`   | 从白名单目录导入 CSV、ZIP 或 Parquet                         |
+| `warehouse_import_url`    | 下载并导入 HTTPS 文件，可校验 SHA-256                        |
+| `warehouse_status`        | 查看存储路径、限额与导入统计                                 |
+| `warehouse_list_datasets` | 查看已导入数据集、标的、周期与时间范围                       |
+| `warehouse_list_files`    | 查看 Parquet 文件及其导入元数据                              |
+| `warehouse_query_candles` | 查询并按开盘时间去重的历史 K 线                              |
+| `warehouse_query_trades`  | 查询历史逐笔成交或归集成交（支持原始行、分桶聚合和足迹视图） |
+| `warehouse_query_series`  | 查询 USDⓈ-M 快照序列（`metrics` 与 `bookdepth`）             |
+| `warehouse_data_range`    | 查询 K 线、逐笔成交或 USD-M 序列的行数及最早/最晚时间        |
+| `warehouse_coverage`      | 列出某数据集已导入与缺失的 UTC 日期                          |
 
 ### 可选只读账户工具
 
@@ -96,9 +98,11 @@ npm run test:mcp:live
 
 ## DuckDB/Parquet 历史仓库
 
-仓库和短期 API 缓存用途不同：SQLite 缓存减少重复网络请求；Parquet 仓库用于多标的、多年份分析，DuckDB 直接查询这些列式文件。首版提供三个导入配置：
+仓库和短期 API 缓存用途不同：SQLite 缓存减少重复网络请求；Parquet 仓库用于多标的、多年份分析，DuckDB 直接查询这些列式文件。共支持七种导入配置：
 
 - `binance-kline`：Binance 官方无表头的 12 列 Kline CSV/ZIP；自动识别毫秒和微秒时间戳，并按年/月分区。
+- `binance-trades` 与 `binance-agg-trades`：Binance 官方 `trades` / `aggtrades` 批量归档（`spot` 或 `um`），统一列名并按 `(market, trade_id)` / `(market, agg_trade_id)` 去重。
+- `binance-metrics` 与 `binance-book-depth`：USDⓈ-M 5 分钟 `metrics` 与 30 秒 `bookdepth` 快照序列。
 - `generic-csv`：有表头的普通 CSV（可设置 `hasHeader=false`）；保留 DuckDB 推断的原始列，只附加导入审计列。
 - `parquet`：将现有 Parquet 复制到受管仓库并登记元数据。
 
@@ -108,12 +112,12 @@ npm run test:mcp:live
 
 ## 示例提问
 
-仓库插件适配层分别通过 Codex 的 `.mcp.json` 和 Claude Code 的 `claude.mcp.json` 启动本服务，并提供共享的 Spot、衍生品、历史数据、账户研究和风险审查 Skills。账户研究必须显式配置只读 Profile，所有交易操作仍然排除在外。
+仓库插件适配层分别通过 Codex 的 `.mcp.json` 和 Claude Code 的 `claude.mcp.json` 启动本服务，并提供共享的 Spot、衍生品、历史数据、订单流、账户研究和风险审查 Skills。账户研究必须显式配置只读 Profile，所有交易操作仍然排除在外。
 
 - 分析 BTCUSDT 最近 200 根 1 小时 K 线的趋势、RSI 和 MACD。
 - 比较 BTCUSDT、ETHUSDT 和 SOLUSDT 的 24 小时成交额与涨跌幅。
 - 读取 ETHUSDT 前 100 档盘口，说明价差和买卖盘失衡。
-- 使用标记价格、资金费率、持仓量和一小时指标分析 KORUUSDT 永续合约。
+- 使用标记价格、资金费率、持仓量和一小时指标分析 BTCUSDT 永续合约。
 - 结合当前标记价格、资金费、杠杆和强平距离审查已配置的 USDⓈ-M 仓位。
 - 将配置的导入目录中的 `BTCUSDT-1h-2025-01.zip` 作为 Binance Kline 导入 `candles` 数据集，然后查询时间范围。
 

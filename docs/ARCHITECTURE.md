@@ -21,7 +21,7 @@ A formal release shares one product version, `X.Y.Z`, across the root workspace,
 
 ## Runtime flow
 
-1. Codex loads `.codex-plugin/plugin.json`; Claude Code loads `.claude-plugin/plugin.json`; both discover the five shared Skills.
+1. Codex loads `.codex-plugin/plugin.json`; Claude Code loads `.claude-plugin/plugin.json`; both discover the six shared Skills.
 2. Each client starts the same exact private package with `npx` through its client-specific MCP configuration.
 3. Codex forwards only the optional variables listed in `env_vars`; Claude Code inherits host-owned environment values.
 4. The MCP server exposes public market, optional private account reads, and local-warehouse tools over stdio JSON-RPC.
@@ -35,7 +35,7 @@ No checkout path is needed at runtime. Package authentication is handled by npm/
 - Account-read layer: signed Spot and USD-M `USER_DATA` GET endpoints selected by an isolated profile ID. Responses are never cached or persisted.
 - Ephemeral cache: deduplicates concurrent requests and applies short TTLs.
 - Persistent cache: optional SQLite cache under the portable data directory.
-- History warehouse: DuckDB metadata plus partitioned Parquet files for Klines and for Binance tape datasets (`trades`, `aggtrades`). Imports accept allowlisted local roots or validated HTTPS sources.
+- History warehouse: SQLite metadata plus DuckDB-queried partitioned Parquet files for Klines, Binance tape datasets (`trades`, `aggtrades`), and USD-M snapshot series (`metrics`, `bookdepth`). Imports accept allowlisted local roots or validated HTTPS sources.
 
 ## Trust boundaries
 

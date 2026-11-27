@@ -2,7 +2,7 @@
 
 ## Scope
 
-This monorepo owns both the Binance Research Pro Codex plugin and its private MCP server. The root plugin launches an exact GitHub Packages version; it must never launch `packages/mcp`, a drive letter, or another local checkout at runtime.
+This monorepo owns both the Binance Research Pro Codex and Claude Code plugin adapters and its private MCP server. The root plugins launch an exact GitHub Packages version; they must never launch `packages/mcp`, a drive letter, or another local checkout at runtime.
 
 ## Working agreement
 

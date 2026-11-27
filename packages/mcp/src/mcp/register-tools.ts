@@ -36,7 +36,7 @@ export function registerMarketTools(server: McpServer, service: MarketAnalysisSe
             ? tickers.filter((ticker) => ticker.symbol.endsWith('USDT'))
             : tickers;
         return jsonResult(
-          filtered.sort((left, right) => right.quoteVolume - left.quoteVolume).slice(0, 30),
+          [...filtered].sort((left, right) => right.quoteVolume - left.quoteVolume).slice(0, 30),
         );
       } catch (error) {
         return toolError(error);
