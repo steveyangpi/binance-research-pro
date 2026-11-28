@@ -1,6 +1,7 @@
 import type { BinanceApiClient } from '../binance/api-client.js';
 import type { AppConfig } from '../config.js';
 import type { CacheStore } from '../cache/cache-store.js';
+import { summarizeOrderBook } from './order-book-summary.js';
 import { calculateIndicators, INDICATOR_WARMUP_CANDLES } from './technical-indicators.js';
 
 export class MarketAnalysisService {
@@ -78,27 +79,7 @@ export class MarketAnalysisService {
       this.config.BINANCE_CACHE_TTL_MS,
       () => this.client.getOrderBook(symbol, limit),
     );
-    const bestBid = orderBook.bids[0]?.[0];
-    const bestAsk = orderBook.asks[0]?.[0];
-    if (bestBid === undefined || bestAsk === undefined)
-      throw new Error('Binance returned an empty order book');
-    const bidNotional = orderBook.bids.reduce(
-      (sum, [price, quantity]) => sum + price * quantity,
-      0,
-    );
-    const askNotional = orderBook.asks.reduce(
-      (sum, [price, quantity]) => sum + price * quantity,
-      0,
-    );
-    const totalNotional = bidNotional + askNotional;
-    return {
-      ...orderBook,
-      bestBid,
-      bestAsk,
-      spread: bestAsk - bestBid,
-      spreadPercent: bestAsk === 0 ? null : ((bestAsk - bestBid) / bestAsk) * 100,
-      bidAskImbalance: totalNotional === 0 ? null : bidNotional / totalNotional,
-    };
+    return summarizeOrderBook(orderBook, 'Binance returned an empty order book');
   }
 
   public async indicatorAnalysis(symbol: string, interval: string, limit: number) {

@@ -12,6 +12,14 @@ export class BinanceApiError extends Error {
   }
 }
 
+export function formatRetryAfterHint(response: Response): string {
+  if (response.status !== 429 && response.status !== 418) return '';
+  const retryAfter = response.headers.get('retry-after')?.trim();
+  if (!retryAfter) return '';
+  const bounded = retryAfter.slice(0, 32);
+  return ` (retry after ${/^\d+$/.test(bounded) ? `${bounded}s` : bounded})`;
+}
+
 export class BinancePublicHttpClient {
   public constructor(
     private readonly baseUrl: string,
@@ -31,7 +39,7 @@ export class BinancePublicHttpClient {
       const response = await fetch(url, { signal: controller.signal });
       if (!response.ok) {
         const message = await this.errorMessage(response);
-        const retryHint = this.retryAfterHint(response);
+        const retryHint = formatRetryAfterHint(response);
         throw new BinanceApiError(
           `${this.serviceLabel} returned HTTP ${response.status}: ${message}${retryHint}`,
           response.status,
@@ -45,13 +53,6 @@ export class BinancePublicHttpClient {
     } finally {
       clearTimeout(timeout);
     }
-  }
-
-  private retryAfterHint(response: Response): string {
-    if (response.status !== 429 && response.status !== 418) return '';
-    const retryAfter = response.headers.get('retry-after')?.trim();
-    if (!retryAfter) return '';
-    return ` (retry after ${retryAfter.slice(0, 32)}s)`;
   }
 
   private async errorMessage(response: Response): Promise<string> {
@@ -108,11 +109,13 @@ export class BinancePublicHttpClient {
   }
 
   protected number(value: unknown, field: string): number {
-    const parsed = typeof value === 'number' ? value : Number(value);
-    if (!Number.isFinite(parsed)) {
-      throw new BinanceApiError(`Invalid numeric ${field} in ${this.serviceLabel} response`);
+    if (typeof value === 'number') {
+      if (Number.isFinite(value)) return value;
+    } else if (typeof value === 'string' && value.trim() !== '') {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) return parsed;
     }
-    return parsed;
+    throw new BinanceApiError(`Invalid numeric ${field} in ${this.serviceLabel} response`);
   }
 
   protected string(value: unknown, field: string): string {

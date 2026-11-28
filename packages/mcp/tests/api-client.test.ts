@@ -78,4 +78,39 @@ describe('BinanceApiClient', () => {
       'Binance returned HTTP 429: Too many requests. (retry after 30s)',
     );
   });
+
+  it('formats HTTP-date Retry-After without appending seconds and rejects blank numeric fields', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: -1003, msg: 'Too many requests.' }), {
+          status: 429,
+          headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' },
+        }),
+      ),
+    );
+    await expect(new BinanceApiClient(loadConfig({})).get24hTicker('BTCUSDT')).rejects.toThrow(
+      'Binance returned HTTP 429: Too many requests. (retry after Wed, 21 Oct 2026 07:28:00 GMT)',
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            symbol: 'BTCUSDT',
+            lastPrice: '',
+            priceChangePercent: '1.0',
+            quoteVolume: '100',
+            highPrice: '100',
+            lowPrice: '90',
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    await expect(new BinanceApiClient(loadConfig({})).get24hTicker('BTCUSDT')).rejects.toThrow(
+      'Invalid numeric lastPrice in Binance response',
+    );
+  });
 });

@@ -276,7 +276,7 @@ export class WarehouseService {
   private readonly tempRoot: string;
   private readonly importRoots: string[];
   private readonly metadata: WarehouseMetadataStore;
-  private readonly instance: Promise<DuckDBInstance>;
+  private instance: Promise<DuckDBInstance> | undefined;
   private writeQueue: Promise<void> = Promise.resolve();
 
   public constructor(private readonly config: AppConfig) {
@@ -290,14 +290,6 @@ export class WarehouseService {
     const staleImportAgeMs = Math.max(config.WAREHOUSE_DOWNLOAD_TIMEOUT_MS * 2, 15 * 60_000);
     this.metadata.recoverStaleImports(staleImportAgeMs);
     this.sweepStaleTempDirectories(staleImportAgeMs);
-    // temp_directory and memory_limit are instance-wide in DuckDB, so setting them once
-    // here covers every short-lived connection this service opens for imports and queries.
-    this.instance = DuckDBInstance.create(':memory:', {
-      temp_directory: this.tempRoot,
-      ...(config.WAREHOUSE_DUCKDB_MEMORY_LIMIT === undefined
-        ? {}
-        : { memory_limit: config.WAREHOUSE_DUCKDB_MEMORY_LIMIT }),
-    });
   }
 
   public importFile(request: WarehouseImportFileRequest): Promise<ImportCompletion> {
@@ -369,9 +361,18 @@ export class WarehouseService {
     window: TapeFileWindow = {},
   ): Record<string, unknown> {
     validateTimeWindow(window);
+    const dataset = validatePartitionValue(selection.dataset, 'dataset');
+    const profile: ImportProfile | undefined = isTapeDataset(dataset)
+      ? TAPE_PROFILE_FOR_DATASET[dataset]
+      : isSeriesDataset(dataset)
+        ? SERIES_PROFILE_FOR_DATASET[dataset]
+        : selection.interval !== undefined
+          ? 'binance-kline'
+          : undefined;
     return this.metadata.coverageGaps(
       {
-        dataset: validatePartitionValue(selection.dataset, 'dataset'),
+        dataset,
+        ...(profile === undefined ? {} : { profile }),
         ...(selection.source === undefined
           ? {}
           : { source: validatePartitionValue(selection.source, 'source') }),
@@ -394,7 +395,7 @@ export class WarehouseService {
     const selection = this.prepareCandleSelection(query);
     safeNumber(query.limit, 'limit', { integer: true, minimum: 1 });
     validateTimeWindow(query);
-    const files = this.existingCandleFiles(selection);
+    const files = this.existingCandleFiles(selection, query);
     if (files.length === 0) return [];
     const conditions: string[] = [];
     const values: Record<string, string> = {};
@@ -413,8 +414,8 @@ export class WarehouseService {
              taker_buy_quote_asset_volume, dataset, source, market, symbol, interval
       FROM read_parquet([${fileList}], union_by_name = true)
       ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
-      QUALIFY row_number() OVER (PARTITION BY open_time ORDER BY imported_at DESC, import_id DESC) = 1
-      ORDER BY open_time DESC
+      QUALIFY row_number() OVER (PARTITION BY market, open_time ORDER BY imported_at DESC, import_id DESC) = 1
+      ORDER BY open_time DESC, market NULLS LAST
       LIMIT ${query.limit}`;
     return this.readRows(sql, values);
   }
@@ -430,7 +431,7 @@ export class WarehouseService {
       WITH deduplicated AS (
         SELECT open_time
         FROM read_parquet([${fileList}], union_by_name = true)
-        QUALIFY row_number() OVER (PARTITION BY open_time ORDER BY imported_at DESC, import_id DESC) = 1
+        QUALIFY row_number() OVER (PARTITION BY market, open_time ORDER BY imported_at DESC, import_id DESC) = 1
       )
       SELECT COUNT(*) AS row_count, MIN(open_time) AS min_open_time,
              MAX(open_time) AS max_open_time
@@ -637,7 +638,9 @@ export class WarehouseService {
 
   public async close(): Promise<void> {
     this.metadata.close();
-    (await this.instance).closeSync();
+    if (this.instance === undefined) return;
+    const instance = await this.instance.catch(() => undefined);
+    instance?.closeSync();
   }
 
   private async importManagedFile(
@@ -1024,9 +1027,9 @@ export class WarehouseService {
     };
   }
 
-  private existingCandleFiles(selection: CandleSelection): string[] {
+  private existingCandleFiles(selection: CandleSelection, window: TapeFileWindow = {}): string[] {
     return this.metadata
-      .candleFiles(selection)
+      .candleFiles(selection, window)
       .filter((path) => existsSync(path) && isPathInside(resolve(path), this.parquetRoot));
   }
 
@@ -1356,8 +1359,25 @@ export class WarehouseService {
     return result;
   }
 
+  private duckdb(): Promise<DuckDBInstance> {
+    if (this.instance === undefined) {
+      // temp_directory and memory_limit are instance-wide in DuckDB, so setting them once
+      // here covers every short-lived connection this service opens for imports and queries.
+      this.instance = DuckDBInstance.create(':memory:', {
+        temp_directory: this.tempRoot,
+        ...(this.config.WAREHOUSE_DUCKDB_MEMORY_LIMIT === undefined
+          ? {}
+          : { memory_limit: this.config.WAREHOUSE_DUCKDB_MEMORY_LIMIT }),
+      }).catch((error: unknown) => {
+        this.instance = undefined;
+        throw error;
+      });
+    }
+    return this.instance;
+  }
+
   private async run(sql: string): Promise<void> {
-    const connection = await (await this.instance).connect();
+    const connection = await (await this.duckdb()).connect();
     try {
       await connection.run(sql);
     } finally {
@@ -1369,7 +1389,7 @@ export class WarehouseService {
     sql: string,
     values?: Record<string, string>,
   ): Promise<Array<Record<string, unknown>>> {
-    const connection = await (await this.instance).connect();
+    const connection = await (await this.duckdb()).connect();
     try {
       const reader = await connection.runAndReadAll(sql, values);
       return reader.getRowObjectsJson() as Array<Record<string, unknown>>;
@@ -1385,13 +1405,25 @@ export class WarehouseService {
       if (!entry.name.startsWith('download-') && !entry.name.startsWith('extract-')) continue;
       const candidate = join(this.tempRoot, entry.name);
       try {
-        if (statSync(candidate).mtimeMs <= cutoffMs) {
+        if (this.latestMtimeMs(candidate) <= cutoffMs) {
           this.removeTemporaryDirectory(candidate);
         }
       } catch {
         // Ignore entries removed concurrently.
       }
     }
+  }
+
+  // Writing bytes to an open file does not refresh its parent directory's mtime, so check
+  // nested entries too before treating a temp directory as abandoned.
+  private latestMtimeMs(directory: string): number {
+    let newest = statSync(directory).mtimeMs;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      const entryMtime = entry.isDirectory() ? this.latestMtimeMs(path) : statSync(path).mtimeMs;
+      if (entryMtime > newest) newest = entryMtime;
+    }
+    return newest;
   }
 
   private removeTemporaryDirectory(directory: string): void {

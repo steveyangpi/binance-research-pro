@@ -29,27 +29,27 @@ export function isPathInside(path: string, root: string): boolean {
 }
 
 export function isStrictSubpath(path: string, root: string): boolean {
-  const pathDifference = relative(root, path);
-  return (
-    pathDifference !== '' &&
-    !pathDifference.startsWith(`..${sep}`) &&
-    pathDifference !== '..' &&
-    !isAbsolute(pathDifference)
-  );
+  return relative(root, path) !== '' && isPathInside(path, root);
+}
+
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/i;
+
+function parseIsoTimestamp(value: string, field: string): number {
+  const timestamp = ISO_TIMESTAMP.test(value) ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(timestamp)) {
+    throw new Error(`${field} must be a valid ISO-8601 timestamp.`);
+  }
+  return timestamp;
 }
 
 export function validateTimeWindow(window: {
   startTime?: string | undefined;
   endTime?: string | undefined;
 }): void {
-  const startMs = window.startTime === undefined ? undefined : Date.parse(window.startTime);
-  if (startMs !== undefined && !Number.isFinite(startMs)) {
-    throw new Error('startTime must be a valid ISO-8601 timestamp.');
-  }
-  const endMs = window.endTime === undefined ? undefined : Date.parse(window.endTime);
-  if (endMs !== undefined && !Number.isFinite(endMs)) {
-    throw new Error('endTime must be a valid ISO-8601 timestamp.');
-  }
+  const startMs =
+    window.startTime === undefined ? undefined : parseIsoTimestamp(window.startTime, 'startTime');
+  const endMs =
+    window.endTime === undefined ? undefined : parseIsoTimestamp(window.endTime, 'endTime');
   if (startMs !== undefined && endMs !== undefined && startMs > endMs) {
     throw new Error('startTime must not be later than endTime.');
   }

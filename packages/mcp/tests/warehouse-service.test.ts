@@ -2,7 +2,7 @@ import AdmZip from 'adm-zip';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { WarehouseMetadataStore } from '../src/warehouse/metadata-store.js';
 import { WarehouseService } from '../src/warehouse/warehouse-service.js';
@@ -1686,15 +1686,25 @@ describe('WarehouseService order flow and series', () => {
     mkdirSync(tempDir);
 
     const staleTemp = join(tempDir, 'download-stale');
+    const activeTemp = join(tempDir, 'download-active');
     const freshTemp = join(tempDir, 'download-fresh');
     mkdirSync(staleTemp);
+    mkdirSync(activeTemp);
     mkdirSync(freshTemp);
+    writeFileSync(join(activeTemp, 'download.csv'), 'streaming...');
     const oldTime = new Date(Date.now() - 60 * 60_000);
     utimesSync(staleTemp, oldTime, oldTime);
+    // Backdate only the directory inode, simulating an ongoing write to a nested file.
+    utimesSync(activeTemp, oldTime, oldTime);
 
     const dbPath = join(directory, 'metadata.sqlite');
     const store = new WarehouseMetadataStore(dbPath);
-    const internals = store as unknown as { database: { exec: (sql: string) => void } };
+    const internals = store as unknown as {
+      database: {
+        exec: (sql: string) => void;
+        prepare: (sql: string) => { get: (...args: unknown[]) => Record<string, unknown> };
+      };
+    };
     internals.database.exec(`
       INSERT INTO import_jobs(id, source_uri, dataset, source, profile, market, symbol,
                               interval, options_key, checksum_sha256, input_size_bytes,
@@ -1717,6 +1727,229 @@ describe('WarehouseService order flow and series', () => {
 
     expect(recovered.status().importJobs).toEqual({ failed: 1, running: 1 });
     expect(() => rmSync(staleTemp)).toThrow();
+    expect(() => rmSync(activeTemp, { recursive: true })).not.toThrow();
     expect(() => rmSync(freshTemp, { recursive: true })).not.toThrow();
+
+    // Completing a job that was previously marked failed clears the stale error message.
+    const verifyStore = new WarehouseMetadataStore(dbPath);
+    try {
+      verifyStore.completeImport(
+        'stale-job',
+        {
+          dataset: 'trades',
+          source: 'src',
+          profile: 'binance-trades',
+          market: 'spot',
+          symbol: 'BTCUSDT',
+          checksumSha256: 'a',
+        },
+        [],
+      );
+      const row = (verifyStore as unknown as typeof internals).database
+        .prepare('SELECT status, error_message FROM import_jobs WHERE id = ?')
+        .get('stale-job');
+      expect(row).toEqual({ status: 'completed', error_message: null });
+    } finally {
+      verifyStore.close();
+    }
+  });
+
+  it('keeps covered days visible when coverage windows use midnight or mid-day bounds', async () => {
+    const { importRoot, service } = createWarehouse();
+    const csv = [
+      'create_time,symbol,sum_open_interest,sum_open_interest_value,count_toptrader_long_short_ratio,sum_toptrader_long_short_ratio,count_long_short_ratio,sum_taker_long_short_vol_ratio',
+      '2026-09-07 00:05:00,BTCUSDT,1000,90000000,1.1,1.2,1.3,1.4',
+      '2026-09-07 12:00:00,BTCUSDT,1010,91000000,1.1,1.2,1.3,1.4',
+    ].join('\n');
+    await service.importFile({
+      dataset: 'metrics',
+      source: 'fixture',
+      profile: 'binance-metrics',
+      market: 'um',
+      symbol: 'BTCUSDT',
+      path: writeFixture(importRoot, 'metrics-partial.csv', csv),
+    });
+
+    expect(
+      service.coverage(
+        { dataset: 'metrics', source: 'fixture', market: 'um', symbol: 'BTCUSDT' },
+        { endTime: '2026-09-07T00:00:00Z' },
+      ),
+    ).toMatchObject({
+      coveredDays: ['2026-09-07'],
+      missingDays: [],
+      missingDayCount: 0,
+    });
+    expect(
+      service.coverage(
+        { dataset: 'metrics', source: 'fixture', market: 'um', symbol: 'BTCUSDT' },
+        { startTime: '2026-09-07T18:00:00Z' },
+      ),
+    ).toMatchObject({
+      coveredDays: ['2026-09-07'],
+      missingDays: [],
+      missingDayCount: 0,
+    });
+  });
+
+  it('preserves spot and um candles at the same timestamp and prunes candle files by window', async () => {
+    const { directory, importRoot, service } = createWarehouse();
+    const kline = (openTime: number, close: number) =>
+      [
+        openTime,
+        `42000,42500,41900,${close},100`,
+        openTime + 3599999,
+        '4220000,50,55,2320000,0',
+      ].join(',');
+
+    await service.importFile({
+      dataset: 'candles',
+      source: 'fixture',
+      profile: 'binance-kline',
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      path: writeFixture(importRoot, 'spot-jan.csv', kline(1704067200000, 42100)),
+    });
+    await service.importFile({
+      dataset: 'candles',
+      source: 'fixture',
+      profile: 'binance-kline',
+      market: 'um',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      path: writeFixture(importRoot, 'um-jan.csv', kline(1704067200000, 42200)),
+    });
+    await service.importFile({
+      dataset: 'candles',
+      source: 'fixture',
+      profile: 'binance-kline',
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      path: writeFixture(importRoot, 'spot-feb.csv', kline(1706745600000, 43000)),
+    });
+
+    const janRows = (await service.queryCandles({
+      dataset: 'candles',
+      source: 'fixture',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      startTime: '2024-01-01T00:00:00Z',
+      endTime: '2024-01-01T01:00:00Z',
+      limit: 10,
+    })) as Array<Record<string, unknown>>;
+    expect(janRows.map((row) => [row['market'], row['close']])).toEqual([
+      ['spot', 42100],
+      ['um', 42200],
+    ]);
+
+    await expect(
+      service.candleDataRange({
+        dataset: 'candles',
+        source: 'fixture',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+      }),
+    ).resolves.toMatchObject({ rowCount: 3 });
+
+    const store = new WarehouseMetadataStore(join(directory, 'metadata.sqlite'));
+    try {
+      const selection = {
+        dataset: 'candles',
+        source: 'fixture',
+        market: 'spot',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+      };
+      expect(store.candleFiles(selection)).toHaveLength(2);
+      expect(
+        store.candleFiles(selection, {
+          startTime: '2024-02-01T00:00:00Z',
+          endTime: '2024-02-01T23:59:59Z',
+        }),
+      ).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('breaks identical imported_at ties deterministically by import_id DESC', async () => {
+    const { importRoot, service } = createWarehouse();
+    const kline = (close: number) =>
+      `1704067200000,42000,42500,41900,${close},100,1704070799999,4220000,50,55,2320000,0`;
+    const isoSpy = vi
+      .spyOn(Date.prototype, 'toISOString')
+      .mockReturnValue('2026-09-08T00:00:00.000Z');
+    let firstImportId: string;
+    let secondImportId: string;
+    try {
+      const first = await service.importFile({
+        dataset: 'candles',
+        source: 'fixture',
+        profile: 'binance-kline',
+        market: 'spot',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+        path: writeFixture(importRoot, 'tie-a.csv', kline(42100)),
+      });
+      const second = await service.importFile({
+        dataset: 'candles',
+        source: 'fixture',
+        profile: 'binance-kline',
+        market: 'spot',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+        path: writeFixture(importRoot, 'tie-b.csv', kline(42900)),
+      });
+      firstImportId = first.importId;
+      secondImportId = second.importId;
+    } finally {
+      isoSpy.mockRestore();
+    }
+
+    const expectedClose = firstImportId > secondImportId ? 42100 : 42900;
+    const rows = (await service.queryCandles({
+      dataset: 'candles',
+      source: 'fixture',
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      limit: 10,
+    })) as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.['close']).toBe(expectedClose);
+    await expect(
+      service.candleDataRange({
+        dataset: 'candles',
+        source: 'fixture',
+        market: 'spot',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+      }),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
+
+  it('deduplicates generic-csv imports whether hasHeader is omitted or explicitly true', async () => {
+    const { importRoot, service } = createWarehouse();
+    const inputPath = writeFixture(importRoot, 'generic.csv', 'a,b\n1,2\n');
+
+    const first = await service.importFile({
+      path: inputPath,
+      dataset: 'generic',
+      source: 'fixture',
+      profile: 'generic-csv',
+    });
+    const second = await service.importFile({
+      path: inputPath,
+      dataset: 'generic',
+      source: 'fixture',
+      profile: 'generic-csv',
+      hasHeader: true,
+    });
+
+    expect(first.duplicate).toBe(false);
+    expect(second.duplicate).toBe(true);
+    expect(second.importId).toBe(first.importId);
   });
 });

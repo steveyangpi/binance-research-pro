@@ -1,4 +1,5 @@
 import JSONbig from 'json-bigint';
+import { formatRetryAfterHint } from '../binance/public-http-client.js';
 import type { AppConfig } from '../config.js';
 import {
   AccountConfigurationError,
@@ -183,11 +184,7 @@ export class AccountApiClient {
     }
     const code = typeof payload.code === 'number' ? payload.code : undefined;
     const detail = typeof payload.msg === 'string' ? payload.msg.slice(0, 300) : 'Unknown error';
-    const retryAfter =
-      response.status === 429 || response.status === 418
-        ? response.headers.get('retry-after')?.trim()
-        : undefined;
-    const retryHint = retryAfter ? ` (retry after ${retryAfter.slice(0, 32)}s)` : '';
+    const retryHint = formatRetryAfterHint(response);
     return new BinanceAccountApiError(
       `Binance ${surface} account API returned HTTP ${response.status}${code === undefined ? '' : ` (${code})`}: ${detail}${retryHint}`,
       response.status,

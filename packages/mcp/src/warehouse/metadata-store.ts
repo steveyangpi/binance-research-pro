@@ -37,7 +37,10 @@ type ParquetRow = {
 
 function importOptionsKey(identity: ImportIdentity): string {
   return JSON.stringify({
-    hasHeader: identity.hasHeader ?? null,
+    hasHeader:
+      identity.profile === 'generic-csv'
+        ? (identity.hasHeader ?? true)
+        : (identity.hasHeader ?? null),
     zipEntry: identity.zipEntry ?? null,
   });
 }
@@ -246,7 +249,7 @@ export class WarehouseMetadataStore {
       this.database
         .prepare(
           `UPDATE import_jobs
-           SET status = 'completed', row_count = ?, completed_at = ? WHERE id = ?`,
+           SET status = 'completed', row_count = ?, error_message = NULL, completed_at = ? WHERE id = ?`,
         )
         .run(rowCount, now, id);
       this.database.exec('COMMIT');
@@ -352,7 +355,7 @@ export class WarehouseMetadataStore {
       .all(...values);
   }
 
-  public candleFiles(selection: CandleSelection): string[] {
+  public candleFiles(selection: CandleSelection, window: TapeFileWindow = {}): string[] {
     const where = ["profile = 'binance-kline'", 'dataset = ?', 'symbol = ?', 'interval = ?'];
     const values: string[] = [selection.dataset, selection.symbol, selection.interval];
     for (const [column, value] of [
@@ -364,6 +367,7 @@ export class WarehouseMetadataStore {
         values.push(value);
       }
     }
+    this.appendWindowOverlap(where, values, window);
     const rows = this.database
       .prepare(`SELECT path FROM parquet_files WHERE ${where.join(' AND ')} ORDER BY path`)
       .all(...values) as Array<{ path: string }>;
@@ -380,13 +384,21 @@ export class WarehouseMetadataStore {
     selection: { dataset: string; market: string; symbol: string; source?: string },
     window: TapeFileWindow,
   ): string[] {
-    validateTimeWindow(window);
     const where = ['profile = ?', 'dataset = ?', 'market = ?', 'symbol = ?'];
     const values: string[] = [profile, selection.dataset, selection.market, selection.symbol];
     if (selection.source !== undefined) {
       where.push('source = ?');
       values.push(selection.source);
     }
+    this.appendWindowOverlap(where, values, window);
+    const rows = this.database
+      .prepare(`SELECT path FROM parquet_files WHERE ${where.join(' AND ')} ORDER BY path`)
+      .all(...values) as Array<{ path: string }>;
+    return rows.map((row) => row.path);
+  }
+
+  private appendWindowOverlap(where: string[], values: string[], window: TapeFileWindow): void {
+    validateTimeWindow(window);
     // Stored bounds look like `YYYY-MM-DD HH:MM:SS[.ffffff]` in UTC. Comparing the
     // first 19 characters keeps a fractional bound from excluding a matching file,
     // so truncation can only widen the candidate set, never drop a needed file.
@@ -398,10 +410,6 @@ export class WarehouseMetadataStore {
       where.push('(min_event_time IS NULL OR substr(min_event_time, 1, 19) <= ?)');
       values.push(utcSecond(window.endTime));
     }
-    const rows = this.database
-      .prepare(`SELECT path FROM parquet_files WHERE ${where.join(' AND ')} ORDER BY path`)
-      .all(...values) as Array<{ path: string }>;
-    return rows.map((row) => row.path);
   }
 
   /**
@@ -441,13 +449,15 @@ export class WarehouseMetadataStore {
         values.push(value);
       }
     }
+    // Match expectedFrom/expectedTo at whole-day granularity so a mid-day or midnight
+    // window bound never hides a file that still covers part of that UTC day.
     if (window.startTime !== undefined) {
-      where.push('(max_event_time IS NULL OR substr(max_event_time, 1, 19) >= ?)');
-      values.push(utcSecond(window.startTime));
+      where.push('(max_event_time IS NULL OR substr(max_event_time, 1, 10) >= ?)');
+      values.push(utcDay(window.startTime));
     }
     if (window.endTime !== undefined) {
-      where.push('(min_event_time IS NULL OR substr(min_event_time, 1, 19) <= ?)');
-      values.push(utcSecond(window.endTime));
+      where.push('(min_event_time IS NULL OR substr(min_event_time, 1, 10) <= ?)');
+      values.push(utcDay(window.endTime));
     }
     const rows = this.database
       .prepare(

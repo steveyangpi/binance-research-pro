@@ -32,13 +32,22 @@ describe('warehouse path safety', () => {
 
   it('validates ISO-8601 time windows and rejects inverted bounds', () => {
     expect(() =>
-      validateTimeWindow({ startTime: '2026-08-01T00:00:00Z', endTime: '2026-08-02T00:00:00Z' }),
+      validateTimeWindow({
+        startTime: '2026-08-01T00:00:00Z',
+        endTime: '2026-08-02T00:00:00+08:00',
+      }),
     ).not.toThrow();
     expect(() =>
       validateTimeWindow({ startTime: '2026-08-02T00:00:00Z', endTime: '2026-08-01T00:00:00Z' }),
     ).toThrow('startTime must not be later than endTime.');
     expect(() => validateTimeWindow({ startTime: 'not-a-timestamp' })).toThrow(
       'startTime must be a valid ISO-8601 timestamp.',
+    );
+    expect(() => validateTimeWindow({ startTime: 'Aug 1, 2026' })).toThrow(
+      'startTime must be a valid ISO-8601 timestamp.',
+    );
+    expect(() => validateTimeWindow({ endTime: '2026-08-01' })).toThrow(
+      'endTime must be a valid ISO-8601 timestamp.',
     );
     expect(() => validateTimeWindow({ endTime: 'not-a-timestamp' })).toThrow(
       'endTime must be a valid ISO-8601 timestamp.',

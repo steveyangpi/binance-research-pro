@@ -69,7 +69,10 @@ export class BinanceFuturesApiClient extends BinancePublicHttpClient {
       symbol: this.string(row.symbol, 'symbol'),
       fundingRate: this.number(row.fundingRate, 'fundingRate'),
       fundingTime: this.number(row.fundingTime, 'fundingTime'),
-      markPrice: row.markPrice === undefined ? null : this.number(row.markPrice, 'markPrice'),
+      markPrice:
+        row.markPrice === undefined || row.markPrice === null || row.markPrice === ''
+          ? null
+          : this.number(row.markPrice, 'markPrice'),
     }));
   }
 }

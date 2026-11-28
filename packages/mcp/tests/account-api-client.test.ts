@@ -200,5 +200,18 @@ describe('AccountApiClient', () => {
     await expect(fixture.client.get('spot', 'readonly', '/api/v3/account')).rejects.toThrow(
       'Binance spot account API returned HTTP 429 (-1003): Too many requests. (retry after 45s)',
     );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ code: -1003, msg: 'Too many requests.' }), {
+          status: 429,
+          headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' },
+        }),
+      ),
+    );
+    await expect(fixture.client.get('spot', 'readonly', '/api/v3/account')).rejects.toThrow(
+      'Binance spot account API returned HTTP 429 (-1003): Too many requests. (retry after Wed, 21 Oct 2026 07:28:00 GMT)',
+    );
   });
 });

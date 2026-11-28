@@ -33,6 +33,8 @@ export class SqliteCache implements CacheStore {
       );
       CREATE INDEX IF NOT EXISTS cache_entries_expires_at_idx
         ON cache_entries(expires_at);
+      CREATE INDEX IF NOT EXISTS cache_entries_updated_at_idx
+        ON cache_entries(updated_at);
     `);
   }
 
