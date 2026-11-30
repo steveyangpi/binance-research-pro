@@ -52,5 +52,18 @@ describe('warehouse path safety', () => {
     expect(() => validateTimeWindow({ endTime: 'not-a-timestamp' })).toThrow(
       'endTime must be a valid ISO-8601 timestamp.',
     );
+    expect(() => validateTimeWindow({ startTime: '2024-02-29T23:59:59Z' })).not.toThrow();
+    for (const invalid of [
+      '2026-02-31T00:00:00Z',
+      '2026-02-29T00:00:00Z',
+      '2026-04-31T00:00:00Z',
+      '2026-08-01T24:00:00Z',
+      '2026-08-01T00:00:00+25:00',
+      '2026-08-01T00:00:00+08:60',
+    ]) {
+      expect(() => validateTimeWindow({ startTime: invalid })).toThrow(
+        'startTime must be a valid ISO-8601 timestamp.',
+      );
+    }
   });
 });

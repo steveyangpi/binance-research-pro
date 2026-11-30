@@ -73,6 +73,12 @@ describe('BinanceFuturesApiClient', () => {
             { symbol: 'BTCUSDT', fundingRate: '0.0001', fundingTime: 1700000000000, markPrice: '' },
             {
               symbol: 'BTCUSDT',
+              fundingRate: '0.0002',
+              fundingTime: 1700014400000,
+              markPrice: '   ',
+            },
+            {
+              symbol: 'BTCUSDT',
               fundingRate: '-0.0002',
               fundingTime: 1700028800000,
               markPrice: null,
@@ -89,7 +95,7 @@ describe('BinanceFuturesApiClient', () => {
       ),
     );
 
-    const history = await new BinanceFuturesApiClient(config).getFundingRateHistory('BTCUSDT', 3);
-    expect(history.map((entry) => entry.markPrice)).toEqual([null, null, 91234.5]);
+    const history = await new BinanceFuturesApiClient(config).getFundingRateHistory('BTCUSDT', 4);
+    expect(history.map((entry) => entry.markPrice)).toEqual([null, null, null, 91234.5]);
   });
 });

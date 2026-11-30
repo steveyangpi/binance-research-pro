@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import packageMetadata from '../package.json' with { type: 'json' };
@@ -92,8 +92,10 @@ export function verifyInstalledPackage(consumerDirectory, runtimeDataDirectory, 
 }
 
 export function cleanupTemporaryRoot(temporaryRoot) {
-  const resolvedTemporaryRoot = dirname(join(temporaryRoot, 'safety-check'));
-  if (resolvedTemporaryRoot === temporaryRoot && temporaryRoot.startsWith(tmpdir())) {
-    rmSync(temporaryRoot, { recursive: true, force: true });
+  const resolvedRoot = resolve(tmpdir());
+  const resolvedTarget = resolve(temporaryRoot);
+  const diff = relative(resolvedRoot, resolvedTarget);
+  if (diff !== '' && diff !== '..' && !diff.startsWith(`..${sep}`) && !isAbsolute(diff)) {
+    rmSync(resolvedTarget, { recursive: true, force: true });
   }
 }

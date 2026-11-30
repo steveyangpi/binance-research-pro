@@ -32,10 +32,38 @@ export function isStrictSubpath(path: string, root: string): boolean {
   return relative(root, path) !== '' && isPathInside(path, root);
 }
 
-const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/i;
+const ISO_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/i;
 
 function parseIsoTimestamp(value: string, field: string): number {
-  const timestamp = ISO_TIMESTAMP.test(value) ? Date.parse(value) : Number.NaN;
+  const match = ISO_TIMESTAMP.exec(value);
+  if (match === null) {
+    throw new Error(`${field} must be a valid ISO-8601 timestamp.`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const offsetHour = match[8] === undefined ? 0 : Number(match[8]);
+  const offsetMinute = match[9] === undefined ? 0 : Number(match[9]);
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  const validComponents =
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= 31 &&
+    hour <= 23 &&
+    minute <= 59 &&
+    second <= 59 &&
+    offsetHour <= 23 &&
+    offsetMinute <= 59 &&
+    calendar.getUTCFullYear() === year &&
+    calendar.getUTCMonth() === month - 1 &&
+    calendar.getUTCDate() === day;
+  const timestamp = validComponents ? Date.parse(value) : Number.NaN;
   if (!Number.isFinite(timestamp)) {
     throw new Error(`${field} must be a valid ISO-8601 timestamp.`);
   }

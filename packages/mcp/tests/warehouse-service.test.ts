@@ -2,6 +2,7 @@ import AdmZip from 'adm-zip';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { WarehouseMetadataStore } from '../src/warehouse/metadata-store.js';
@@ -1951,5 +1952,129 @@ describe('WarehouseService order flow and series', () => {
     expect(first.duplicate).toBe(false);
     expect(second.duplicate).toBe(true);
     expect(second.importId).toBe(first.importId);
+  });
+
+  it('migrates legacy generic-csv options_key rows to preserve deduplication across upgrades', async () => {
+    const { directory, importRoot, service } = createWarehouse();
+    const inputPath = writeFixture(importRoot, 'legacy-generic.csv', 'a,b\n1,2\n');
+
+    const first = await service.importFile({
+      path: inputPath,
+      dataset: 'generic',
+      source: 'fixture',
+      profile: 'generic-csv',
+    });
+    await service.close();
+
+    const db = new DatabaseSync(join(directory, 'metadata.sqlite'));
+    try {
+      db.prepare('UPDATE import_jobs SET options_key = ? WHERE id = ?').run(
+        '{"hasHeader":null,"zipEntry":null}',
+        first.importId,
+      );
+    } finally {
+      db.close();
+    }
+
+    const reopened = new WarehouseService(
+      loadConfig({
+        WAREHOUSE_PARQUET_ROOT: join(directory, 'parquet'),
+        WAREHOUSE_METADATA_DB_PATH: join(directory, 'metadata.sqlite'),
+        WAREHOUSE_TEMP_DIR: join(directory, 'tmp'),
+        WAREHOUSE_IMPORT_ROOTS: importRoot,
+      }),
+    );
+    services.push(reopened);
+
+    const duplicateDefault = await reopened.importFile({
+      path: inputPath,
+      dataset: 'generic',
+      source: 'fixture',
+      profile: 'generic-csv',
+    });
+    const duplicateExplicit = await reopened.importFile({
+      path: inputPath,
+      dataset: 'generic',
+      source: 'fixture',
+      profile: 'generic-csv',
+      hasHeader: true,
+    });
+
+    expect(duplicateDefault.duplicate).toBe(true);
+    expect(duplicateDefault.importId).toBe(first.importId);
+    expect(duplicateExplicit.duplicate).toBe(true);
+    expect(duplicateExplicit.importId).toBe(first.importId);
+  });
+
+  it('normalizes symbol casing in coverage and handles multi-millennium windows without full enumeration', async () => {
+    const { importRoot, service } = createWarehouse();
+    const kline = '1704067200000,42000,42500,41900,42100,100,1704070799999,4220000,50,55,2320000,0';
+    await service.importFile({
+      dataset: 'candles',
+      source: 'fixture',
+      profile: 'binance-kline',
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      path: writeFixture(importRoot, 'single-day.csv', kline),
+    });
+
+    const result = service.coverage(
+      {
+        dataset: 'candles',
+        source: 'fixture',
+        market: 'spot',
+        symbol: 'btcusdt',
+        interval: '1h',
+      },
+      {
+        startTime: '1000-01-01T00:00:00Z',
+        endTime: '9999-12-31T00:00:00Z',
+      },
+    ) as {
+      coveredDayCount: number;
+      expectedDayCount: number;
+      missingDayCount: number;
+      missingDays: string[];
+      truncated: boolean;
+      coveredDays: string[];
+    };
+
+    expect(result.coveredDayCount).toBe(1);
+    expect(result.coveredDays).toEqual(['2024-01-01']);
+    expect(result.expectedDayCount).toBeGreaterThan(3_000_000);
+    expect(result.missingDayCount).toBe(result.expectedDayCount - 1);
+    expect(result.missingDays).toHaveLength(800);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('makes close() idempotent and rejects DuckDB initialization after close', async () => {
+    const { importRoot, service } = createWarehouse();
+    const kline = '1704067200000,42000,42500,41900,42100,100,1704070799999,4220000,50,55,2320000,0';
+    await service.importFile({
+      dataset: 'candles',
+      source: 'fixture',
+      profile: 'binance-kline',
+      market: 'spot',
+      symbol: 'BTCUSDT',
+      interval: '1h',
+      path: writeFixture(importRoot, 'close-test.csv', kline),
+    });
+
+    await expect(service.close()).resolves.toBeUndefined();
+    await expect(service.close()).resolves.toBeUndefined();
+    await expect(
+      service.queryCandles({
+        dataset: 'candles',
+        source: 'fixture',
+        market: 'spot',
+        symbol: 'BTCUSDT',
+        interval: '1h',
+        limit: 10,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      (service as unknown as { duckdb: () => Promise<unknown> }).duckdb(),
+    ).rejects.toThrow('WarehouseService has been closed.');
   });
 });

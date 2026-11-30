@@ -66,13 +66,17 @@ const MAX_LISTED_DAYS = 800;
  * so real gaps were reported as covered. Walking must be unbounded for the counts to mean
  * anything; only the lists handed back are capped.
  */
-function forEachDay(from: string | null, to: string | null, visit: (day: string) => void): void {
+function forEachDay(
+  from: string | null,
+  to: string | null,
+  visit: (day: string) => boolean | void,
+): void {
   if (from === null || to === null) return;
   const cursor = new Date(`${from}T00:00:00Z`);
   const end = new Date(`${to}T00:00:00Z`);
   if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime())) return;
   while (cursor <= end) {
-    visit(cursor.toISOString().slice(0, 10));
+    if (visit(cursor.toISOString().slice(0, 10)) === false) break;
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
 }
@@ -140,6 +144,9 @@ export class WarehouseMetadataStore {
     `);
     this.ensureColumn('import_jobs', 'options_key', "TEXT NOT NULL DEFAULT '{}'");
     this.database.exec(`
+      UPDATE import_jobs
+      SET options_key = replace(options_key, '{"hasHeader":null,', '{"hasHeader":true,')
+      WHERE profile = 'generic-csv' AND options_key LIKE '{"hasHeader":null,%';
       CREATE INDEX IF NOT EXISTS import_jobs_identity_v2_idx ON import_jobs(
         checksum_sha256, dataset, source, profile, market, symbol, interval, options_key, status
       );
@@ -452,11 +459,11 @@ export class WarehouseMetadataStore {
     // Match expectedFrom/expectedTo at whole-day granularity so a mid-day or midnight
     // window bound never hides a file that still covers part of that UTC day.
     if (window.startTime !== undefined) {
-      where.push('(max_event_time IS NULL OR substr(max_event_time, 1, 10) >= ?)');
+      where.push('substr(max_event_time, 1, 10) >= ?');
       values.push(utcDay(window.startTime));
     }
     if (window.endTime !== undefined) {
-      where.push('(min_event_time IS NULL OR substr(min_event_time, 1, 10) <= ?)');
+      where.push('substr(min_event_time, 1, 10) <= ?');
       values.push(utcDay(window.endTime));
     }
     const rows = this.database
@@ -473,7 +480,9 @@ export class WarehouseMetadataStore {
     const rawCovered = new Set<string>();
     for (const row of rows) {
       if (isFilePresent !== undefined && !isFilePresent(row.path)) continue;
-      forEachDay(row.min_day, row.max_day, (day) => rawCovered.add(day));
+      forEachDay(row.min_day, row.max_day, (day) => {
+        rawCovered.add(day);
+      });
     }
     const rawSorted = [...rawCovered].sort();
     // With no window the expected range is the selection's own span, which is exactly the
@@ -494,17 +503,18 @@ export class WarehouseMetadataStore {
     const coveredDaysTruncated = coveredDays.length < coveredDayCount;
     const firstDay = allCoveredDays[0] ?? null;
     const lastDay = allCoveredDays.at(-1) ?? null;
-    // Counted by walking the range rather than by measuring a materialised list, so a span
-    // past the list cap still reports its gap count exactly. Membership is tested against
-    // rawCovered; within [expectedFrom, expectedTo] it matches allCoveredDays.
+    // Count directly from day totals so huge windows stay O(1), and stop walking as soon as
+    // missingDays reaches MAX_LISTED_DAYS.
     const expectedDayCount = countDays(expectedFrom, expectedTo);
+    const missingDayCount = Math.max(0, expectedDayCount - coveredDayCount);
     const missingDays: string[] = [];
-    let missingDayCount = 0;
-    forEachDay(expectedFrom, expectedTo, (day) => {
-      if (rawCovered.has(day)) return;
-      missingDayCount += 1;
-      if (missingDays.length < MAX_LISTED_DAYS) missingDays.push(day);
-    });
+    if (missingDayCount > 0) {
+      forEachDay(expectedFrom, expectedTo, (day) => {
+        if (rawCovered.has(day)) return;
+        missingDays.push(day);
+        if (missingDays.length >= MAX_LISTED_DAYS) return false;
+      });
+    }
     const truncated = missingDays.length < missingDayCount;
     return {
       coveredDayCount,

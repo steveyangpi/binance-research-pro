@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -277,6 +278,7 @@ export class WarehouseService {
   private readonly importRoots: string[];
   private readonly metadata: WarehouseMetadataStore;
   private instance: Promise<DuckDBInstance> | undefined;
+  private closed = false;
   private writeQueue: Promise<void> = Promise.resolve();
 
   public constructor(private readonly config: AppConfig) {
@@ -381,7 +383,7 @@ export class WarehouseService {
           : { market: validatePartitionValue(selection.market, 'market') }),
         ...(selection.symbol === undefined
           ? {}
-          : { symbol: validatePartitionValue(selection.symbol, 'symbol') }),
+          : { symbol: validatePartitionValue(selection.symbol.toUpperCase(), 'symbol') }),
         ...(selection.interval === undefined
           ? {}
           : { interval: validatePartitionValue(selection.interval, 'interval') }),
@@ -637,10 +639,18 @@ export class WarehouseService {
   }
 
   public async close(): Promise<void> {
-    this.metadata.close();
-    if (this.instance === undefined) return;
-    const instance = await this.instance.catch(() => undefined);
-    instance?.closeSync();
+    if (this.closed) return;
+    this.closed = true;
+    const instancePromise = this.instance;
+    this.instance = undefined;
+    try {
+      this.metadata.close();
+    } finally {
+      if (instancePromise !== undefined) {
+        const instance = await instancePromise.catch(() => undefined);
+        instance?.closeSync();
+      }
+    }
   }
 
   private async importManagedFile(
@@ -1360,6 +1370,9 @@ export class WarehouseService {
   }
 
   private duckdb(): Promise<DuckDBInstance> {
+    if (this.closed) {
+      return Promise.reject(new Error('WarehouseService has been closed.'));
+    }
     if (this.instance === undefined) {
       // temp_directory and memory_limit are instance-wide in DuckDB, so setting them once
       // here covers every short-lived connection this service opens for imports and queries.
@@ -1415,12 +1428,13 @@ export class WarehouseService {
   }
 
   // Writing bytes to an open file does not refresh its parent directory's mtime, so check
-  // nested entries too before treating a temp directory as abandoned.
+  // nested entries too before treating a temp directory as abandoned. Use lstatSync so
+  // dangling symlinks do not abort cleanup.
   private latestMtimeMs(directory: string): number {
-    let newest = statSync(directory).mtimeMs;
+    let newest = lstatSync(directory).mtimeMs;
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
-      const entryMtime = entry.isDirectory() ? this.latestMtimeMs(path) : statSync(path).mtimeMs;
+      const entryMtime = entry.isDirectory() ? this.latestMtimeMs(path) : lstatSync(path).mtimeMs;
       if (entryMtime > newest) newest = entryMtime;
     }
     return newest;
