@@ -7,7 +7,7 @@ Both plugin adapters launch the same immutable private package, not a repository
   "command": "npx",
   "args": [
     "-y",
-    "--package=@steveyangpi/binance-research-pro-mcp@1.1.2",
+    "--package=@steveyangpi/binance-research-pro-mcp@1.1.3",
     "--",
     "binance-research-pro-mcp"
   ]
